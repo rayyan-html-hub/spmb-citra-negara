@@ -63,12 +63,14 @@ function revalidateSelectionViews() {
     "/admin/seleksi",
     "/admin/dashboard",
     "/admin/kelayakan-tka",
+    "/admin/laporan",
     "/siswa/hasil",
     "/siswa/dashboard",
     "/siswa/notifikasi",
     "/kepala-sekolah/dashboard",
     "/kepala-sekolah/hasil-seleksi",
     "/kepala-sekolah/statistik",
+    "/kepala-sekolah/laporan-eksekutif",
   ]) {
     revalidatePath(path);
   }

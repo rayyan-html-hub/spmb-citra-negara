@@ -22,6 +22,9 @@ async function resetDemoData() {
     prisma.auditLog.deleteMany({
       where: { id: { startsWith: "seed-audit-" } },
     }),
+    prisma.reportExport.deleteMany({
+      where: { id: { startsWith: "seed-report-export-" } },
+    }),
     prisma.announcement.deleteMany({
       where: { id: { startsWith: "seed-announcement-" } },
     }),

@@ -172,6 +172,27 @@ enum AnnouncementStatus {
   ARCHIVED
 }
 
+enum AnnouncementCategory {
+  GENERAL
+  SCHEDULE
+  PAYMENT
+  SELECTION
+}
+
+enum AnnouncementTargetType {
+  ALL
+  WAVE
+  MAJOR
+  STATUS
+}
+
+enum AnnouncementEmailStatus {
+  SKIPPED
+  PENDING
+  SENT
+  FAILED
+}
+
 enum NotificationType {
   REGISTRATION
   DOCUMENT
@@ -233,6 +254,7 @@ model User {
   overrides       EligibilityOverride[]   @relation("EligibilityOverrideReviewer")
   publications    Publication[]           @relation("PublicationAuthor")
   announcements   Announcement[]          @relation("AnnouncementAuthor")
+  announcementRecipients AnnouncementRecipient[]
   notifications   Notification[]
   preferences     NotificationPreference?
   reportExports   ReportExport[]
@@ -852,6 +874,13 @@ model Announcement {
   title       String
   body        String
   status      AnnouncementStatus @default(DRAFT)
+  category        AnnouncementCategory    @default(GENERAL)
+  targetType      AnnouncementTargetType  @default(ALL)
+  targetValue     String?
+  attachmentPath  String?
+  attachmentName  String?
+  attachmentType  String?
+  attachmentBytes Int?
   waveId      String?
   majorId     String?
   publishAt   DateTime?
@@ -860,14 +889,36 @@ model Announcement {
   wave        Wave?              @relation(fields: [waveId], references: [id], onDelete: SetNull)
   major       Major?             @relation(fields: [majorId], references: [id], onDelete: SetNull)
   author      User               @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  recipients  AnnouncementRecipient[]
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
   @@index([status])
+  @@index([category])
+  @@index([targetType, targetValue])
   @@index([waveId])
   @@index([majorId])
   @@index([publishAt])
   @@index([createdAt])
+}
+
+model AnnouncementRecipient {
+  id             String                  @id @default(cuid())
+  announcementId String
+  userId         String
+  notificationId String?                 @unique
+  sentAt         DateTime                @default(now())
+  readAt         DateTime?
+  emailStatus    AnnouncementEmailStatus @default(SKIPPED)
+  emailSentAt    DateTime?
+  announcement   Announcement            @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user           User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notification   Notification?           @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+
+  @@unique([announcementId, userId])
+  @@index([announcementId, readAt])
+  @@index([userId, sentAt])
+  @@index([emailStatus])
 }
 
 model Notification {
@@ -880,6 +931,7 @@ model Notification {
   readAt    DateTime?
   metadata  Json?
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  announcementRecipient AnnouncementRecipient?
   createdAt DateTime         @default(now())
 
   @@index([userId, readAt])

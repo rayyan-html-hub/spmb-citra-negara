@@ -29,6 +29,7 @@ function revalidateTestViews() {
     "/admin/manajemen-tes",
     "/admin/dashboard",
     "/admin/pendaftaran",
+    "/admin/laporan",
     "/siswa/dashboard",
     "/siswa/notifikasi",
   ]) {

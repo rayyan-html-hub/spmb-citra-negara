@@ -137,6 +137,7 @@ function revalidateVerificationViews() {
     "/admin/verifikasi-berkas",
     "/admin/dashboard",
     "/admin/pendaftaran",
+    "/admin/laporan",
     "/siswa/berkas",
     "/siswa/notifikasi",
   ]) {

@@ -25,3 +25,12 @@
 - Hasil kelayakan disimpan per peserta dan gelombang; override menjadi catatan terpisah yang tidak mengubah nilai TKA asli.
 - Dokumen pendukung override disimpan pada private Vercel Blob dengan nama acak. Nama asli dan pathname privat disimpan di database; unggahan memerlukan private Blob store yang terhubung di Vercel atau `BLOB_READ_WRITE_TOKEN` lokal.
 - Hasil seleksi yang belum dipublikasikan disimpan sebagai versi `Publication` berstatus draf/ditinjau. Siswa hanya boleh membaca hasil dari versi yang dipublikasikan.
+
+## Pengumuman Admin dan Laporan
+
+- Tabel `Announcement` dan `ReportExport` telah tersedia. Migrasi C2 bersifat aditif: menambah kategori, target, metadata lampiran privat, serta `AnnouncementRecipient` untuk status terkirim, dibaca, dan email. Tidak ada data lama yang dihapus.
+- Target penerima disimpan sebagai tipe plus nilai (semua siswa, gelombang, jurusan, atau status pendaftaran). Setiap siswa mendapat satu Notification dan satu receipt dalam transaksi publikasi; email dikirim setelah commit agar kegagalan penyedia email tidak membatalkan notifikasi di portal.
+- Lampiran pengumuman disimpan sebagai Vercel Blob privat dengan nama acak, validasi magic bytes, dan batas 5 MB. Akses melalui route handler berautentikasi dan dibatasi ke admin atau penerima yang dituju.
+- Route `/api/cron/publish-announcements` hanya menerima Bearer `CRON_SECRET`; Vercel Cron memanggilnya setiap lima menit. Nilai rahasia harus ditetapkan terpisah di tiap environment.
+- Laporan operasional dihitung dari gelombang dan periode aktif di database. Perbandingan cohort 2026/2027 disimpan di SiteSetting (`report_previous_year_registrants`) karena dataset operasional seeded berisi cohort 2027/2028.
+- Ekspor langsung dihasilkan dan setiap permintaan dicatat pada `ReportExport`; ekspor CSV dan XLSX diproses bertahap, sementara berkas PDF menggunakan stream renderer. Riwayat dapat menghasilkan ulang format berdasarkan filter yang tercatat.

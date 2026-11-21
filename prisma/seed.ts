@@ -459,6 +459,12 @@ async function main() {
       type: "NUMBER" as const,
       description: "Nilai minimal TKA",
     },
+    {
+      key: "report_previous_year_registrants",
+      value: "400",
+      type: "NUMBER" as const,
+      description: "Jumlah pendaftar tahun ajaran 2026/2027 untuk perbandingan laporan",
+    },
   ];
 
   for (const setting of settings) {
@@ -567,7 +573,6 @@ async function main() {
       };
     },
   );
-
   assertCount(
     "Pendaftar RPL",
     candidates.filter((candidate) => candidate.majorCode === "RPL").length,
@@ -1555,6 +1560,9 @@ async function main() {
       title: "Persiapan tes TKA gelombang 1",
       body: `Tes TKA dilaksanakan Senin, 18 Januari ${year} pukul 08.00-10.00 WIB. Peserta Lab Komputer 2 diminta hadir 30 menit sebelum tes dimulai. Bawa kartu tes, alat tulis, dan identitas diri.`,
       status: "PUBLISHED" as const,
+      category: "SCHEDULE" as const,
+      targetType: "WAVE" as const,
+      targetValue: wave.id,
       publishAt: wib("01-15T10:00:00"),
       publishedAt: wib("01-15T10:00:00"),
       createdAt: wib("01-15T10:00:00"),
@@ -1565,6 +1573,9 @@ async function main() {
       title: "Panduan pembayaran pendaftaran",
       body: "Panduan pembayaran biaya pendaftaran dan tes TKA Gelombang 1.",
       status: "PUBLISHED" as const,
+      category: "PAYMENT" as const,
+      targetType: "WAVE" as const,
+      targetValue: wave.id,
       publishAt: wib("01-13T09:00:00"),
       publishedAt: wib("01-13T09:00:00"),
       createdAt: wib("01-13T09:00:00"),
@@ -1575,6 +1586,9 @@ async function main() {
       title: "Pengingat daftar ulang",
       body: `Daftar ulang bagi calon siswa yang dinyatakan lulus paling lambat 31 Januari ${year}.`,
       status: "SCHEDULED" as const,
+      category: "GENERAL" as const,
+      targetType: "WAVE" as const,
+      targetValue: wave.id,
       publishAt: wib("01-25T08:00:00"),
       publishedAt: null,
       createdAt: wib("01-16T10:00:00"),
@@ -1585,35 +1599,103 @@ async function main() {
     waveId: wave.id,
     authorId: admin.id,
   }));
-  await prisma.announcement.createMany({
-    data: announcements,
+  for (const announcement of announcements) {
+    const { id, ...data } = announcement;
+    await prisma.announcement.upsert({
+      where: { id },
+      update: data,
+      create: { id, ...data },
+    });
+  }
+  await prisma.reportExport.createMany({
+    data: [
+      {
+        id: "seed-report-export-selection-pdf",
+        requestedById: admin.id,
+        reportType: "SELECTION",
+        format: "PDF",
+        status: "COMPLETED",
+        filters: {
+          from: `${year}-01-01`,
+          to: `${year}-01-24`,
+          reportType: "SELECTION",
+        },
+        completedAt: wib("01-24T10:10:00"),
+        createdAt: wib("01-24T10:10:00"),
+        updatedAt: wib("01-24T10:10:00"),
+      },
+      {
+        id: "seed-report-export-registration-xlsx",
+        requestedById: admin.id,
+        reportType: "REGISTRATION",
+        format: "XLSX",
+        status: "COMPLETED",
+        filters: {
+          from: `${year}-01-01`,
+          to: `${year}-01-24`,
+          reportType: "REGISTRATION",
+        },
+        completedAt: wib("01-23T14:30:00"),
+        createdAt: wib("01-23T14:30:00"),
+        updatedAt: wib("01-23T14:30:00"),
+      },
+      {
+        id: "seed-report-export-payment-csv",
+        requestedById: admin.id,
+        reportType: "PAYMENT",
+        format: "CSV",
+        status: "COMPLETED",
+        filters: {
+          from: `${year}-01-01`,
+          to: `${year}-01-24`,
+          reportType: "PAYMENT",
+        },
+        completedAt: wib("01-23T14:20:00"),
+        createdAt: wib("01-23T14:20:00"),
+        updatedAt: wib("01-23T14:20:00"),
+      },
+    ],
     skipDuplicates: true,
   });
 
   const notificationRows = [];
+  const announcementRecipientRows = [];
   const publishedAnnouncements = announcements.slice(0, 2);
   for (const announcement of publishedAnnouncements) {
     for (const candidate of candidates) {
       const readLimit = announcement.id === "seed-announcement-tka" ? 420 : 456;
       const wasRead = candidate.index <= readLimit;
+      const notificationId = `seed-notification-${announcement.id}-${pad(candidate.index)}`;
+      const readAt = wasRead
+        ? new Date(
+            announcement.publishedAt!.getTime() +
+              (candidate.index === 128 ? 12 : 10 + (candidate.index % 50)) *
+                60 *
+                1000,
+          )
+        : null;
       notificationRows.push({
-        id: `seed-notification-${announcement.id}-${pad(candidate.index)}`,
+        id: notificationId,
         userId: candidate.userId,
         type: "ANNOUNCEMENT" as const,
         title: announcement.title,
         message: announcement.body,
         href: "/siswa/pengumuman",
-        readAt: wasRead
-          ? new Date(
-              announcement.publishedAt!.getTime() +
-                (10 + (candidate.index % 50)) * 60 * 1000,
-            )
-          : null,
+        readAt,
         metadata: {
           announcementId: announcement.id,
           registrationNumber: candidate.registrationNumber,
         },
         createdAt: announcement.publishedAt!,
+      });
+      announcementRecipientRows.push({
+        id: `seed-announcement-recipient-${announcement.id}-${pad(candidate.index)}`,
+        announcementId: announcement.id,
+        userId: candidate.userId,
+        notificationId,
+        sentAt: announcement.publishedAt!,
+        readAt,
+        emailStatus: "SKIPPED" as const,
       });
     }
   }
@@ -1634,6 +1716,10 @@ async function main() {
   });
   await prisma.notification.createMany({
     data: notificationRows,
+    skipDuplicates: true,
+  });
+  await prisma.announcementRecipient.createMany({
+    data: announcementRecipientRows,
     skipDuplicates: true,
   });
 
@@ -1747,6 +1833,12 @@ async function main() {
     prisma.announcement.count({
       where: { id: { startsWith: "seed-announcement-" } },
     }),
+    prisma.announcementRecipient.count({
+      where: { id: { startsWith: "seed-announcement-recipient-" } },
+    }),
+    prisma.reportExport.count({
+      where: { id: { startsWith: "seed-report-export-" } },
+    }),
     prisma.notification.count({
       where: { id: { startsWith: "seed-notification-" } },
     }),
@@ -1773,6 +1865,8 @@ async function main() {
     TEST_PARTICIPANT_COUNT,
     1,
     3,
+    REGISTRATION_COUNT * 2,
+    3,
     REGISTRATION_COUNT * 2 + 1,
     5,
     1,
@@ -1797,6 +1891,8 @@ async function main() {
     "SelectionResult",
     "Publication",
     "Announcement",
+    "AnnouncementRecipient",
+    "ReportExport",
     "Notification",
     "AuditLog",
     "Receipt",
