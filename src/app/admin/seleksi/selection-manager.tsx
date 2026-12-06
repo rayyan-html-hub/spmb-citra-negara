@@ -32,7 +32,7 @@ import {
 
 type Overview = Awaited<ReturnType<typeof getSelectionOverview>>;
 type DecisionStatus = "PASS" | "WAITLIST" | "FAIL";
-type MajorFilter = "ALL" | "RPL" | "TKJ";
+type MajorFilter = "ALL" | string;
 type DecisionDialog = {
   status: DecisionStatus;
   registrationIds: string[];
@@ -108,10 +108,6 @@ function formatTime(value: Date | null | undefined) {
   }).format(value);
 }
 
-function majorQuota(overview: Overview, code: "RPL" | "TKJ") {
-  return overview.quotas.find((major) => major.code === code);
-}
-
 export function SelectionManager({
   initialOverview,
 }: {
@@ -127,10 +123,11 @@ export function SelectionManager({
   const [decisionDialog, setDecisionDialog] = useState<DecisionDialog>(null);
   const [dialog, setDialog] = useState<DialogType>(null);
   const [publishedDialogOpen, setPublishedDialogOpen] = useState(false);
-  const [quotaInputs, setQuotaInputs] = useState({
-    RPL: String(majorQuota(initialOverview, "RPL")?.quota ?? 120),
-    TKJ: String(majorQuota(initialOverview, "TKJ")?.quota ?? 120),
-  });
+  const [quotaInputs, setQuotaInputs] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      initialOverview.quotas.map((major) => [major.code, String(major.quota)]),
+    ),
+  );
   const [decisionReason, setDecisionReason] = useState("");
   const [operationReason, setOperationReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -161,8 +158,10 @@ export function SelectionManager({
   const visibleIds = visibleRows.map((row) => row.registrationId);
   const allVisibleSelected =
     visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
-  const quotaTotal =
-    (Number(quotaInputs.RPL) || 0) + (Number(quotaInputs.TKJ) || 0);
+  const quotaTotal = initialOverview.quotas.reduce(
+    (total, major) => total + (Number(quotaInputs[major.code]) || 0),
+    0,
+  );
   const previewResult =
     initialOverview.publishedRows.find(
       (row) => row.registrationNumber === `CN-${year}-00128`,
@@ -240,9 +239,15 @@ export function SelectionManager({
   }
 
   async function runQuotaUpdate() {
-    const rplQuota = Number(quotaInputs.RPL);
-    const tkjQuota = Number(quotaInputs.TKJ);
-    if (!Number.isInteger(rplQuota) || !Number.isInteger(tkjQuota)) {
+    const quotas = initialOverview.quotas.map((major) => ({
+      majorCode: major.code,
+      quota: Number(quotaInputs[major.code]),
+    }));
+    if (
+      quotas.some(
+        (item) => !Number.isInteger(item.quota) || item.quota < 1,
+      )
+    ) {
       setErrorMessage("Kuota harus berupa bilangan bulat.");
       return;
     }
@@ -250,10 +255,7 @@ export function SelectionManager({
     setErrorMessage("");
     try {
       const result = await updateQuota({
-        quotas: [
-          { majorCode: "RPL", quota: rplQuota },
-          { majorCode: "TKJ", quota: tkjQuota },
-        ],
+        quotas,
         reason: operationReason,
       });
       if (!result.success) {
@@ -495,8 +497,11 @@ export function SelectionManager({
                 value={majorFilter}
               >
                 <option value="ALL">Semua jurusan</option>
-                <option value="RPL">RPL</option>
-                <option value="TKJ">TKJ</option>
+                {initialOverview.quotas.map((major) => (
+                  <option key={major.id} value={major.code}>
+                    {major.code === "PH" ? major.name : major.code}
+                  </option>
+                ))}
               </Select>
             </label>
             <label>
@@ -943,20 +948,20 @@ export function SelectionManager({
         title="Konfirmasi perubahan kuota"
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          {(["RPL", "TKJ"] as const).map((code) => (
-            <label className="space-y-2 text-sm text-muted" key={code}>
-              Kuota {code}
+          {initialOverview.quotas.map((major) => (
+            <label className="space-y-2 text-sm text-muted" key={major.id}>
+              Kuota {major.code}
               <Input
                 max={300}
                 min={1}
                 onChange={(event) =>
                   setQuotaInputs((current) => ({
                     ...current,
-                    [code]: event.target.value,
+                    [major.code]: event.target.value,
                   }))
                 }
                 type="number"
-                value={quotaInputs[code]}
+                value={quotaInputs[major.code] ?? ""}
               />
             </label>
           ))}
@@ -980,8 +985,10 @@ export function SelectionManager({
           confirmLabel="Simpan kuota"
           disabled={
             quotaTotal > initialOverview.participantCount ||
-            Number(quotaInputs.RPL) < 1 ||
-            Number(quotaInputs.TKJ) < 1 ||
+            initialOverview.quotas.some((major) => {
+              const quota = Number(quotaInputs[major.code]);
+              return !Number.isInteger(quota) || quota < 1;
+            }) ||
             (hasPublished && operationReason.trim().length < 10)
           }
           onCancel={() => setDialog(null)}

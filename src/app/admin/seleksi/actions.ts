@@ -39,11 +39,12 @@ const quotaSchema = z.object({
   quotas: z
     .array(
       z.object({
-        majorCode: z.enum(["RPL", "TKJ"]),
+        majorCode: z.string().trim().min(1).max(16),
         quota: z.number().int().min(1).max(300),
       }),
     )
-    .length(2),
+    .min(1)
+    .max(50),
   reason: z.string().trim().max(1000).optional(),
 });
 
@@ -548,12 +549,33 @@ export async function updateQuota(input: unknown): Promise<ActionResult> {
   const access = await requireRole("ADMIN");
   const parsed = quotaSchema.safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
-  if (new Set(parsed.data.quotas.map((item) => item.majorCode)).size !== 2) {
-    return { success: false, message: "Kuota RPL dan TKJ harus diisi satu kali." };
+  if (
+    new Set(parsed.data.quotas.map((item) => item.majorCode)).size !==
+    parsed.data.quotas.length
+  ) {
+    return {
+      success: false,
+      message: "Setiap kuota jurusan hanya boleh diisi satu kali.",
+    };
   }
   try {
     await prisma.$transaction(async (transaction) => {
       const waveId = await getWaveId(transaction);
+      const activeMajors = await transaction.major.findMany({
+        where: { isActive: true },
+        select: { id: true, code: true },
+      });
+      const submittedMajorCodes = new Set(
+        parsed.data.quotas.map((item) => item.majorCode),
+      );
+      if (
+        submittedMajorCodes.size !== activeMajors.length ||
+        activeMajors.some((major) => !submittedMajorCodes.has(major.code))
+      ) {
+        throw new SelectionActionError(
+          "Kuota harus mencakup setiap jurusan aktif tepat satu kali.",
+        );
+      }
       const published = await getLatestPublished(transaction, waveId);
       assertChangeReason(Boolean(published), parsed.data.reason);
       const activePublication = published

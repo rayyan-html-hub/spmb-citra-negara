@@ -39,7 +39,7 @@ export type VerificationStatusFilter =
 
 export type VerificationQueueFilters = {
   search: string;
-  major: "ALL" | "RPL" | "TKJ";
+  major: "ALL" | string;
   status: VerificationStatusFilter;
   page: number;
 };

@@ -11,10 +11,12 @@ export function RegistrantFilters({
   search,
   major,
   status,
+  majors,
 }: {
   search: string;
   major: RegistrantMajorFilter;
   status: RegistrantStatusFilter;
+  majors: { id: string; code: string; name: string }[];
 }) {
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -53,8 +55,11 @@ export function RegistrantFilters({
           onChange={() => formRef.current?.requestSubmit()}
         >
           <option value="ALL">Semua jurusan</option>
-          <option value="RPL">RPL</option>
-          <option value="TKJ">TKJ</option>
+          {majors.map((item) => (
+            <option key={item.id} value={item.code}>
+              {item.code === "PH" ? item.name : item.code}
+            </option>
+          ))}
         </select>
       </label>
 

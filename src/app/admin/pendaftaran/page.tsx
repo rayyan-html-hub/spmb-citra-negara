@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/table";
 import { year } from "@/config/site";
 import { requireRole } from "@/server/auth/access";
+import { listMajors } from "@/server/services/majors";
 import {
   getAdminRegistrants,
   REGISTRANTS_PAGE_SIZE,
@@ -26,8 +27,11 @@ type SearchParams = Promise<{
   [key: string]: string | string[] | undefined;
 }>;
 
-const majorFilter = (value: string | undefined): RegistrantMajorFilter =>
-  value === "RPL" || value === "TKJ" ? value : "ALL";
+const majorFilter = (
+  value: string | undefined,
+  activeCodes: string[],
+): RegistrantMajorFilter =>
+  value && activeCodes.includes(value) ? value : "ALL";
 
 const statusFilter = (value: string | undefined): RegistrantStatusFilter =>
   value === "VERIFIED" || value === "UNDER_REVIEW" || value === "NEEDS_REVISION"
@@ -90,6 +94,7 @@ async function AdminPendaftaranContent({
 }) {
   await requireRole("ADMIN");
   const params = await searchParams;
+  const majors = await listMajors({ activeOnly: true });
   const searchValue = typeof params.search === "string" ? params.search : "";
   const parsedSearch = searchValue.trim().slice(0, 120);
   const requestedPage = Number(params.page);
@@ -97,6 +102,7 @@ async function AdminPendaftaranContent({
     search: parsedSearch,
     major: majorFilter(
       typeof params.major === "string" ? params.major : undefined,
+      majors.map((major) => major.code),
     ),
     status: statusFilter(
       typeof params.status === "string" ? params.status : undefined,
@@ -139,6 +145,7 @@ async function AdminPendaftaranContent({
 
       <RegistrantFilters
         major={filters.major}
+        majors={majors}
         search={filters.search}
         status={filters.status}
       />
@@ -246,7 +253,7 @@ async function AdminPendaftaranContent({
           ke email siswa.
         </p>
         <div className="mt-5">
-          <ManualRegistrantForm />
+          <ManualRegistrantForm majors={majors} />
         </div>
       </Card>
 

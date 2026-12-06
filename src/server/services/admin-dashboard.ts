@@ -1,5 +1,6 @@
 import { year } from "@/config/site";
 import { prisma } from "@/server/db";
+import { listMajors } from "@/server/services/majors";
 
 const wibDate = (day: number) =>
   new Date(`${year}-01-${String(day).padStart(2, "0")}T00:00:00+07:00`);
@@ -51,6 +52,7 @@ export async function getAdminDashboardData() {
     publication,
     uploadAudit,
     auditLogs,
+    majors,
   ] = await Promise.all([
     prisma.registration.count({ where: waveRegistration }),
     prisma.registration.findMany({
@@ -116,6 +118,7 @@ export async function getAdminDashboardData() {
       take: 4,
       include: { actor: { select: { name: true, role: true } } },
     }),
+    listMajors({ activeOnly: true }),
   ]);
 
   const documentCounts = { verified: 0, waiting: 0, revision: 0 };
@@ -210,6 +213,9 @@ export async function getAdminDashboardData() {
 
   return {
     totalRegistrants,
+    activeMajorCount: majors.length,
+    totalQuota: majors.reduce((total, major) => total + major.quota, 0),
+    majors,
     validDocuments: documentCounts.verified,
     waitingDocuments: documentCounts.waiting,
     documentsNeedingRevision: documentCounts.revision,

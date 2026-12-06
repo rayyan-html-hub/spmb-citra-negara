@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { requireRole } from "@/server/auth/access";
+import { listMajors } from "@/server/services/majors";
 import {
   getVerificationQueue,
   getVerificationRegistrantDetail,
@@ -23,8 +24,9 @@ const statusFilter = (value: string | undefined): VerificationStatusFilter =>
 
 const majorFilter = (
   value: string | undefined,
+  activeCodes: string[],
 ): VerificationQueueFilters["major"] =>
-  value === "RPL" || value === "TKJ" ? value : "ALL";
+  value && activeCodes.includes(value) ? value : "ALL";
 
 export default function AdminVerifikasiBerkasPage({
   searchParams,
@@ -45,6 +47,7 @@ async function AdminVerifikasiBerkasContent({
 }) {
   await requireRole("ADMIN");
   const params = await searchParams;
+  const majors = await listMajors({ activeOnly: true });
   const rawPage = Number(params.page);
   const filters = {
     search:
@@ -54,6 +57,7 @@ async function AdminVerifikasiBerkasContent({
     ),
     major: majorFilter(
       typeof params.major === "string" ? params.major : undefined,
+      majors.map((major) => major.code),
     ),
   };
   const requestedPage =
@@ -93,6 +97,7 @@ async function AdminVerifikasiBerkasContent({
         detail={detail}
         filters={filters}
         listing={listing}
+        majors={majors}
         selectedId={selectedRow?.id ?? null}
       />
     </div>

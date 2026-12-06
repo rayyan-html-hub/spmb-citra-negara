@@ -4,6 +4,7 @@ import {
   resolveEligibility,
 } from "@/server/services/eligibility-rules";
 import { prisma } from "@/server/db";
+import { listMajors } from "@/server/services/majors";
 
 export async function getEligibilityOverview() {
   const wave = await prisma.wave.findUnique({
@@ -27,11 +28,9 @@ export async function getEligibilityOverview() {
       },
       orderBy: { updatedAt: "desc" },
     }),
-    prisma.major.findMany({
-      where: { isActive: true },
-      select: { id: true, code: true, name: true },
-      orderBy: { code: "asc" },
-    }),
+    listMajors({ activeOnly: true }).then((majors) =>
+      majors.map(({ id, code, name }) => ({ id, code, name })),
+    ),
     prisma.eligibilityAssessment.findMany({
       where: { waveId: wave.id },
       include: {

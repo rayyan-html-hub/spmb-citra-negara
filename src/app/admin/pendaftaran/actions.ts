@@ -21,7 +21,7 @@ const manualRegistrantSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   nisn: z.string().regex(/^\d{10}$/, "NISN harus terdiri dari 10 digit."),
   email: z.string().trim().email().max(254),
-  majorCode: z.enum(["RPL", "TKJ"]),
+  majorCode: z.string().trim().min(1).max(16),
 });
 
 export async function createManualRegistrantAction(
@@ -122,7 +122,7 @@ export async function createManualRegistrantAction(
 
 const exportSchema = z.object({
   search: z.string().trim().max(120).default(""),
-  major: z.enum(["ALL", "RPL", "TKJ"]),
+  major: z.string().trim().min(1).max(16),
   status: z.enum(["ALL", "VERIFIED", "UNDER_REVIEW", "NEEDS_REVISION"]),
   format: z.enum(["CSV", "XLSX"]),
 });

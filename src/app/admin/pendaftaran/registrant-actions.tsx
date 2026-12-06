@@ -16,7 +16,11 @@ const initialState: ManualRegistrantActionState = {
   message: "",
 };
 
-export function ManualRegistrantForm() {
+export function ManualRegistrantForm({
+  majors,
+}: {
+  majors: { id: string; code: string; name: string }[];
+}) {
   const [state, action, pending] = useActionState(
     createManualRegistrantAction,
     initialState,
@@ -62,8 +66,11 @@ export function ManualRegistrantForm() {
             <option disabled value="">
               Pilih jurusan
             </option>
-            <option value="RPL">RPL</option>
-            <option value="TKJ">TKJ</option>
+            {majors.map((major) => (
+              <option key={major.id} value={major.code}>
+                {major.code === "PH" ? major.name : major.code}
+              </option>
+            ))}
           </Select>
         </label>
       </div>
@@ -94,7 +101,7 @@ export function ExportButtons({
 }: {
   filters: {
     search: string;
-    major: "ALL" | "RPL" | "TKJ";
+    major: "ALL" | string;
     status: "ALL" | "VERIFIED" | "UNDER_REVIEW" | "NEEDS_REVISION";
   };
 }) {

@@ -8,7 +8,7 @@ export async function createManualRegistrant(
     fullName: string;
     nisn: string;
     email: string;
-    majorCode: "RPL" | "TKJ";
+    majorCode: string;
   },
   actorId: string,
 ) {
@@ -23,7 +23,7 @@ export async function createManualRegistrant(
           select: { id: true },
         }),
         transaction.major.findUnique({
-          where: { code: input.majorCode },
+          where: { code: input.majorCode, isActive: true },
           select: { id: true },
         }),
         transaction.registration.findFirst({
@@ -47,8 +47,9 @@ export async function createManualRegistrant(
       }
 
       const registrationNumber = createRegistrationNumber(lastSequence + 1);
-      const alternateMajor = await transaction.major.findUnique({
-        where: { code: input.majorCode === "RPL" ? "TKJ" : "RPL" },
+      const alternateMajor = await transaction.major.findFirst({
+        where: { isActive: true, code: { not: input.majorCode } },
+        orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
         select: { id: true },
       });
       if (!alternateMajor) {

@@ -31,7 +31,7 @@ type EligibilityCode =
   | "ELIGIBLE"
   | "CONDITIONALLY_ELIGIBLE"
   | "INELIGIBLE";
-type MajorFilter = "ALL" | "RPL" | "TKJ";
+type MajorFilter = "ALL" | string;
 type StatusFilter = "ALL" | EligibilityCode;
 type HistoryItem = {
   id: string;
@@ -347,7 +347,7 @@ export function EligibilityManager({
               <option value="ALL">Semua jurusan</option>
               {initialOverview.majors.map((major) => (
                 <option key={major.id} value={major.code}>
-                  {major.code}
+                  {major.code === "PH" ? major.name : major.code}
                 </option>
               ))}
             </Select>
@@ -424,7 +424,7 @@ export function EligibilityManager({
                 <option value="ALL">Semua jurusan</option>
                 {initialOverview.majors.map((major) => (
                   <option key={major.id} value={major.code}>
-                    {major.code}
+                    {major.code === "PH" ? major.name : major.code}
                   </option>
                 ))}
               </Select>

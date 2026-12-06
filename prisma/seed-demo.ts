@@ -1,6 +1,7 @@
-import { hashPassword } from "better-auth/crypto";
+import { config } from "dotenv";
 import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "../src/generated/prisma/client";
+import { assertDemoSeedAllowed } from "./seed-demo-guard";
 import {
   createInvoiceNumber,
   createReceiptNumber,
@@ -16,6 +17,34 @@ const PAID_COUNT = 320;
 const PENDING_PAYMENT_COUNT = 8;
 const TEST_PARTICIPANT_COUNT = 300;
 const IDR_TOTAL = 350_000;
+const DEMO_MAJOR_DISTRIBUTION = [
+  ["RPL", 130],
+  ["TKJ", 110],
+  ["DKV", 90],
+  ["BDR", 70],
+  ["MPLB", 45],
+  ["PH", 35],
+] as const;
+type DemoMajorCode = (typeof DEMO_MAJOR_DISTRIBUTION)[number][0];
+const TEST_PARTICIPANT_LIMITS = new Map<DemoMajorCode, number>([
+  ["RPL", 60],
+  ["TKJ", 60],
+  ["DKV", 55],
+  ["BDR", 50],
+  ["MPLB", 40],
+  ["PH", 35],
+]);
+const FIXED_EXAMPLE_MAJORS = new Map<number, DemoMajorCode>([
+  [128, "RPL"],
+  [129, "TKJ"],
+  [130, "RPL"],
+  [131, "TKJ"],
+  [132, "RPL"],
+]);
+
+config({ path: ".env.local" });
+config();
+assertDemoSeedAllowed();
 
 const TEST_SUBJECTS = [
   {
@@ -148,8 +177,8 @@ const EXAMPLE_SCORES = new Map<number, [number, number, number, number]>([
 const EXAMPLE_RANKS = new Map<string, number>([
   [createRegistrationNumber(128), 12],
   [createRegistrationNumber(129), 18],
-  [createRegistrationNumber(130), 151],
-  [createRegistrationNumber(132), 121],
+  [createRegistrationNumber(130), 60],
+  [createRegistrationNumber(132), 41],
 ]);
 
 function requireEnv(name: string) {
@@ -314,24 +343,49 @@ function roundToThree(value: number) {
   return Number(value.toFixed(3));
 }
 
-function rankScore(majorCode: "RPL" | "TKJ", rank: number) {
-  if (majorCode === "RPL") {
-    if (rank <= 11) return 99 - ((rank - 1) * 8.5) / 10;
-    if (rank === 12) return 88.5;
-    if (rank <= 100) return 88.4 - ((rank - 13) * 8.4) / 87;
-    if (rank <= 120) return 79.9 - ((rank - 101) * 4.9) / 19;
-    if (rank === 121) return 74;
-    if (rank <= 130) return 73.8 - ((rank - 122) * 3.6) / 8;
-    if (rank <= 150) return 69.9 - ((rank - 131) * 1.8) / 19;
-    if (rank === 151) return 68;
-    return 67.9 - ((rank - 152) * 7.9) / 8;
-  }
+function rankScore(rank: number) {
+  const anchors = [
+    [1, 99],
+    [11, 90.5],
+    [12, 88.5],
+    [18, 86],
+    [21, 84.5],
+    [41, 74],
+    [50, 70.5],
+    [51, 69.8],
+    [60, 68],
+  ];
+  const upper = anchors.findIndex(([anchorRank]) => rank <= anchorRank);
+  if (upper <= 0) return anchors[0][1];
+  const [lowerRank, lowerScore] = anchors[upper - 1];
+  const [upperRank, upperScore] = anchors[upper];
+  return (
+    lowerScore +
+    ((rank - lowerRank) * (upperScore - lowerScore)) / (upperRank - lowerRank)
+  );
+}
 
-  if (rank <= 17) return 99 - ((rank - 1) * 8.5) / 16;
-  if (rank === 18) return 86;
-  if (rank <= 30) return 85.9 - ((rank - 19) * 4.9) / 11;
-  if (rank <= 50) return 80.9 - ((rank - 31) * 0.9) / 19;
-  return 79.9 - ((rank - 51) * 9.9) / 89;
+function buildMajorCodeByIndex(): Map<number, DemoMajorCode> {
+  const remaining = new Map<DemoMajorCode, number>(
+    DEMO_MAJOR_DISTRIBUTION.map(([code, count]) => [code, count] as const),
+  );
+  for (const code of FIXED_EXAMPLE_MAJORS.values()) {
+    remaining.set(code, remaining.get(code)! - 1);
+  }
+  const assigned = new Map(FIXED_EXAMPLE_MAJORS);
+  let nextMajorIndex = 0;
+  for (let index = 1; index <= REGISTRATION_COUNT; index += 1) {
+    if (assigned.has(index)) continue;
+    while (
+      (remaining.get(DEMO_MAJOR_DISTRIBUTION[nextMajorIndex][0]) ?? 0) === 0
+    ) {
+      nextMajorIndex += 1;
+    }
+    const [code] = DEMO_MAJOR_DISTRIBUTION[nextMajorIndex];
+    assigned.set(index, code);
+    remaining.set(code, remaining.get(code)! - 1);
+  }
+  return assigned;
 }
 
 function setApplicantRank(
@@ -364,7 +418,7 @@ type Candidate = {
   registrationId: string;
   registrationNumber: string;
   fullName: string;
-  majorCode: "RPL" | "TKJ";
+  majorCode: DemoMajorCode;
   registrationAt: Date;
 };
 
@@ -381,147 +435,32 @@ type SeedAnswer = {
 };
 
 const connectionString = requireEnv("DATABASE_URL");
-const adminEmail = requireEnv("SEED_ADMIN_EMAIL");
-const adminPassword = requireEnv("SEED_PASSWORD");
 
 const prisma = new PrismaClient({
   adapter: new PrismaNeon({ connectionString }),
 });
 
 async function main() {
-  const wave = await prisma.wave.upsert({
-    where: { sequence: 1 },
-    update: {
-      name: "Gelombang 1",
-      startsAt: wib("01-06T00:00:00"),
-      endsAt: wib("04-30T23:59:59"),
-      status: "CLOSED",
-      updatedAt: wib("01-16T10:30:00"),
-    },
-    create: {
-      id: `seed-wave-${year}-1`,
-      name: "Gelombang 1",
-      sequence: 1,
-      startsAt: wib("01-06T00:00:00"),
-      endsAt: wib("04-30T23:59:59"),
-      status: "CLOSED",
-      createdAt: wib("01-06T00:00:00"),
-      updatedAt: wib("01-16T10:30:00"),
-    },
+  const wave = await prisma.wave.findUnique({ where: { sequence: 1 } });
+  const majors = await prisma.major.findMany({
+    where: { code: { in: DEMO_MAJOR_DISTRIBUTION.map(([code]) => code) } },
+    select: { id: true, code: true },
   });
-
-  const majors = [
-    { code: "RPL", name: "Rekayasa Perangkat Lunak" },
-    { code: "TKJ", name: "Teknik Komputer dan Jaringan" },
-  ];
-  const majorIds = new Map<string, string>();
-  for (const major of majors) {
-    const savedMajor = await prisma.major.upsert({
-      where: { code: major.code },
-      update: {
-        name: major.name,
-        quota: 120,
-        updatedAt: wib("01-16T10:30:00"),
-      },
-      create: {
-        id: `seed-major-${major.code.toLowerCase()}`,
-        ...major,
-        quota: 120,
-        createdAt: wib("01-06T00:00:00"),
-        updatedAt: wib("01-16T10:30:00"),
-      },
-    });
-    majorIds.set(major.code, savedMajor.id);
+  const admin = await prisma.user.findFirst({
+    where: { role: "ADMIN" },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!wave || majors.length !== DEMO_MAJOR_DISTRIBUTION.length || !admin) {
+    throw new Error("Run db:seed:base before seeding development demo data.");
   }
-
-  const settings = [
-    {
-      key: "registration_fee",
-      value: "250000",
-      type: "NUMBER" as const,
-      description: "Biaya pendaftaran (rupiah)",
-    },
-    {
-      key: "tka_fee",
-      value: "100000",
-      type: "NUMBER" as const,
-      description: "Biaya tes TKA (rupiah)",
-    },
-    {
-      key: "service_fee",
-      value: "0",
-      type: "NUMBER" as const,
-      description: "Biaya layanan (rupiah)",
-    },
-    {
-      key: "minimum_tka_score",
-      value: "70",
-      type: "NUMBER" as const,
-      description: "Nilai minimal TKA",
-    },
-    {
-      key: "report_previous_year_registrants",
-      value: "400",
-      type: "NUMBER" as const,
-      description: "Jumlah pendaftar tahun ajaran 2026/2027 untuk perbandingan laporan",
-    },
-  ];
-
-  for (const setting of settings) {
-    await prisma.siteSetting.upsert({
-      where: { key: setting.key },
-      update: { ...setting, updatedAt: wib("01-16T10:30:00") },
-      create: {
-        id: `seed-setting-${setting.key}`,
-        ...setting,
-        createdAt: wib("01-06T00:00:00"),
-        updatedAt: wib("01-16T10:30:00"),
-      },
-    });
-  }
-
-  const admin = await prisma.user.upsert({
-    where: { email: adminEmail },
-    update: {
-      name: "Administrator",
-      role: "ADMIN",
-      updatedAt: wib("01-16T10:30:00"),
-    },
-    create: {
-      id: "seed-admin",
-      name: "Administrator",
-      email: adminEmail,
-      role: "ADMIN",
-      createdAt: wib("01-06T00:00:00"),
-      updatedAt: wib("01-16T10:30:00"),
-    },
-  });
-
-  const passwordHash = await hashPassword(adminPassword);
-  await prisma.account.upsert({
-    where: { id: `seed-credential-${admin.id}` },
-    update: {
-      accountId: admin.id,
-      providerId: "credential",
-      userId: admin.id,
-      updatedAt: wib("01-16T10:30:00"),
-    },
-    create: {
-      id: `seed-credential-${admin.id}`,
-      accountId: admin.id,
-      providerId: "credential",
-      userId: admin.id,
-      password: passwordHash,
-      createdAt: wib("01-06T00:00:00"),
-      updatedAt: wib("01-16T10:30:00"),
-    },
-  });
+  const majorIds = new Map(majors.map((major) => [major.code, major.id]));
 
   const genders = buildGenderByIndex();
   const cities = buildCityByIndex();
   const documentStatuses = buildDocumentStatusByIndex();
   const paymentStatuses = buildPaymentStatusByIndex();
 
+  const majorCodeByIndex = buildMajorCodeByIndex();
   const candidates: Candidate[] = Array.from(
     { length: REGISTRATION_COUNT },
     (_, offset) => {
@@ -554,12 +493,9 @@ async function main() {
       const fullName =
         exampleName ??
         `${firstNames[(index * 7) % firstNames.length]} ${lastNames[(index * 3) % lastNames.length]} ${pad(index)}`;
-      const primaryMajorCode =
-        (index <= 260 && index !== 129 && index !== 131) ||
-        index === 261 ||
-        index === 262
-          ? "RPL"
-          : "TKJ";
+      const primaryMajorCode = majorCodeByIndex.get(index);
+      if (!primaryMajorCode)
+        throw new Error(`No major assigned for applicant ${index}.`);
 
       return {
         index,
@@ -573,16 +509,13 @@ async function main() {
       };
     },
   );
-  assertCount(
-    "Pendaftar RPL",
-    candidates.filter((candidate) => candidate.majorCode === "RPL").length,
-    260,
-  );
-  assertCount(
-    "Pendaftar TKJ",
-    candidates.filter((candidate) => candidate.majorCode === "TKJ").length,
-    220,
-  );
+  for (const [code, expected] of DEMO_MAJOR_DISTRIBUTION) {
+    assertCount(
+      `Pendaftar ${code}`,
+      candidates.filter((candidate) => candidate.majorCode === code).length,
+      expected,
+    );
+  }
   assertCount(
     "Pendaftar laki-laki",
     [...genders.values()].filter((gender) => gender === "MALE").length,
@@ -720,7 +653,11 @@ async function main() {
   });
 
   const registrationRows = candidates.map((candidate) => {
-    const alternateMajorCode = candidate.majorCode === "RPL" ? "TKJ" : "RPL";
+    const majorCodes = DEMO_MAJOR_DISTRIBUTION.map(([code]) => code);
+    const alternateMajorCode =
+      majorCodes[
+        (majorCodes.indexOf(candidate.majorCode) + 1) % majorCodes.length
+      ];
     return {
       id: candidate.registrationId,
       applicantId: candidate.applicantId,
@@ -807,7 +744,11 @@ async function main() {
     documentIdsByRegistration.set(candidate.registrationId, perTypeIds);
   }
   await prisma.document.createMany({ data: documents, skipDuplicates: true });
-  for (const status of ["VERIFIED", "UNDER_REVIEW", "NEEDS_REVISION"] as const) {
+  for (const status of [
+    "VERIFIED",
+    "UNDER_REVIEW",
+    "NEEDS_REVISION",
+  ] as const) {
     const ids = documents
       .filter((document) => document.status === status)
       .map((document) => document.id);
@@ -980,7 +921,11 @@ async function main() {
           bankType === "PUBLISHED" ? !isEnglishExample : isEnglishExample;
         const sampleData: Record<
           string,
-          { prompt: string; options: [string, string, string, string]; answer: number }
+          {
+            prompt: string;
+            options: [string, string, string, string];
+            answer: number;
+          }
         > = {
           PENALARAN_MATEMATIKA: {
             prompt: "Jika 3x + 7 = 22, nilai x adalah …",
@@ -989,12 +934,22 @@ async function main() {
           },
           LITERASI_BAHASA_INDONESIA: {
             prompt: "Ide pokok paragraf terletak pada …",
-            options: ["Kalimat penjelas", "Kalimat utama", "Judul bacaan", "Catatan kaki"],
+            options: [
+              "Kalimat penjelas",
+              "Kalimat utama",
+              "Judul bacaan",
+              "Catatan kaki",
+            ],
             answer: 1,
           },
           LITERASI_BAHASA_INGGRIS: {
             prompt: "Choose the correct sentence.",
-            options: ["She goes to school every day.", "She go to school every day.", "She going to school every day.", "She gone to school every day."],
+            options: [
+              "She goes to school every day.",
+              "She go to school every day.",
+              "She going to school every day.",
+              "She gone to school every day.",
+            ],
             answer: 0,
           },
         };
@@ -1004,9 +959,20 @@ async function main() {
           code,
           questionBankId: bankId,
           type: "SINGLE_CHOICE" as const,
-          difficulty: isSampleQuestion ? (subject.key === "PENALARAN_MATEMATIKA" ? "EASY" as const : "MEDIUM" as const) : (order % 3 === 0 ? "HARD" as const : order % 2 === 0 ? "MEDIUM" as const : "EASY" as const),
-          status: isPublished ? "PUBLISHED" as const : "DRAFT" as const,
-          prompt: isSampleQuestion && sample ? sample.prompt : `${subject.name}: soal contoh ${pad(order, 3)}.`,
+          difficulty: isSampleQuestion
+            ? subject.key === "PENALARAN_MATEMATIKA"
+              ? ("EASY" as const)
+              : ("MEDIUM" as const)
+            : order % 3 === 0
+              ? ("HARD" as const)
+              : order % 2 === 0
+                ? ("MEDIUM" as const)
+                : ("EASY" as const),
+          status: isPublished ? ("PUBLISHED" as const) : ("DRAFT" as const),
+          prompt:
+            isSampleQuestion && sample
+              ? sample.prompt
+              : `${subject.name}: soal contoh ${pad(order, 3)}.`,
           explanation: "Soal contoh untuk data demonstrasi.",
           points: 10,
           order,
@@ -1032,9 +998,10 @@ async function main() {
             id: optionId,
             questionId,
             text,
-            isCorrect: isSampleQuestion && sample
-              ? optionIndex === sample.answer
-              : optionIndex === 2,
+            isCorrect:
+              isSampleQuestion && sample
+                ? optionIndex === sample.answer
+                : optionIndex === 2,
             order: optionIndex + 1,
           });
           if (
@@ -1082,39 +1049,66 @@ async function main() {
     });
   }
 
-  const rplRankOrder = candidates
-    .filter((candidate) => candidate.majorCode === "RPL")
-    .slice(0, 160);
-  const tkjRankOrder = candidates
-    .filter((candidate) => candidate.majorCode === "TKJ")
-    .slice(0, 140);
+  const featuredByMajor = new Map<string, number[]>();
+  for (const [index, code] of FIXED_EXAMPLE_MAJORS) {
+    featuredByMajor.set(code, [...(featuredByMajor.get(code) ?? []), index]);
+  }
+  const rankOrderByMajor = new Map(
+    DEMO_MAJOR_DISTRIBUTION.map(([code]) => {
+      const majorCandidates = candidates.filter(
+        (candidate) => candidate.majorCode === code,
+      );
+      const limit = TEST_PARTICIPANT_LIMITS.get(code) ?? 0;
+      const selected = majorCandidates.slice(0, limit);
+      let replacementIndex = selected.length - 1;
+      for (const featuredIndex of featuredByMajor.get(code) ?? []) {
+        const featuredCandidate = majorCandidates.find(
+          (candidate) => candidate.index === featuredIndex,
+        );
+        if (
+          featuredCandidate &&
+          !selected.some((candidate) => candidate.index === featuredIndex)
+        ) {
+          while (
+            replacementIndex >= 0 &&
+            (featuredByMajor.get(code) ?? []).includes(
+              selected[replacementIndex].index,
+            )
+          ) {
+            replacementIndex -= 1;
+          }
+          if (replacementIndex < 0) {
+            throw new Error(`Could not include featured ${code} participant.`);
+          }
+          selected[replacementIndex] = featuredCandidate;
+          replacementIndex -= 1;
+        }
+      }
+      selected.sort((left, right) => left.index - right.index);
+      return [code, selected] as const;
+    }),
+  );
+  const rplRankOrder = rankOrderByMajor.get("RPL")!;
+  const tkjRankOrder = rankOrderByMajor.get("TKJ")!;
   setApplicantRank(rplRankOrder, createRegistrationNumber(128), 12);
-  setApplicantRank(rplRankOrder, createRegistrationNumber(132), 121);
-  setApplicantRank(rplRankOrder, createRegistrationNumber(130), 151);
+  setApplicantRank(rplRankOrder, createRegistrationNumber(132), 41);
+  setApplicantRank(rplRankOrder, createRegistrationNumber(130), 60);
   setApplicantRank(tkjRankOrder, createRegistrationNumber(129), 18);
   setApplicantRank(tkjRankOrder, createRegistrationNumber(131), 21);
-  if (
-    rplRankOrder.length + tkjRankOrder.length !== TEST_PARTICIPANT_COUNT ||
-    rplRankOrder.length !== 160 ||
-    tkjRankOrder.length !== 140
-  ) {
-    throw new Error(
-      "The test participant distribution must be 160 RPL and 140 TKJ.",
-    );
+  const selectedTestParticipants = [...rankOrderByMajor.values()].flat();
+  if (selectedTestParticipants.length !== TEST_PARTICIPANT_COUNT) {
+    throw new Error("The demo TKA participant distribution is invalid.");
   }
 
   const scoreByRegistration = new Map<
     string,
     { subjects: [number, number, number, number]; finalScore: number }
   >();
-  for (const [majorCode, rankOrder] of [
-    ["RPL", rplRankOrder],
-    ["TKJ", tkjRankOrder],
-  ] as const) {
+  for (const [, rankOrder] of rankOrderByMajor) {
     rankOrder.forEach((candidate, offset) => {
       const rank = offset + 1;
       const exampleScores = EXAMPLE_SCORES.get(candidate.index);
-      const target = roundToThree(rankScore(majorCode, rank));
+      const target = roundToThree(rankScore(rank));
       const subjects: [number, number, number, number] = exampleScores ?? [
         roundToThree(target - 1),
         roundToThree(target - 1),
@@ -1129,22 +1123,20 @@ async function main() {
     });
   }
 
-  const rankedCandidates = [...rplRankOrder, ...tkjRankOrder].map(
-    (candidate) => {
-      const score = scoreByRegistration.get(candidate.registrationNumber);
-      if (!score) {
-        throw new Error(
-          `Missing test score for ${candidate.registrationNumber}.`,
-        );
-      }
-      return {
-        ...candidate,
-        finalScore: score.finalScore,
-        mathematicsScore: score.subjects[1],
-      };
-    },
-  );
-  for (const majorCode of ["RPL", "TKJ"] as const) {
+  const rankedCandidates = selectedTestParticipants.map((candidate) => {
+    const score = scoreByRegistration.get(candidate.registrationNumber);
+    if (!score) {
+      throw new Error(
+        `Missing test score for ${candidate.registrationNumber}.`,
+      );
+    }
+    return {
+      ...candidate,
+      finalScore: score.finalScore,
+      mathematicsScore: score.subjects[1],
+    };
+  });
+  for (const [majorCode] of DEMO_MAJOR_DISTRIBUTION) {
     const sorted = rankedCandidates
       .filter((candidate) => candidate.majorCode === majorCode)
       .sort(
@@ -1154,12 +1146,7 @@ async function main() {
           left.registrationAt.getTime() - right.registrationAt.getTime(),
       );
     sorted.forEach((candidate, offset) => {
-      const expectedRank =
-        majorCode === "RPL"
-          ? EXAMPLE_RANKS.get(candidate.registrationNumber)
-          : candidate.registrationNumber === createRegistrationNumber(129)
-            ? 18
-            : undefined;
+      const expectedRank = EXAMPLE_RANKS.get(candidate.registrationNumber);
       if (expectedRank !== undefined) {
         const actualRank =
           sorted.findIndex(
@@ -1213,8 +1200,7 @@ async function main() {
       subject: subject.key,
       questionBankId: `seed-question-bank-${subject.code.toLowerCase()}-published`,
       status: (offset === 0 || offset === 2 ? "OPEN" : "SCHEDULED") as
-        | "OPEN"
-        | "SCHEDULED",
+        "OPEN" | "SCHEDULED",
       roomName: labNames[offset],
       quota: 30,
       startsAt,
@@ -1258,7 +1244,8 @@ async function main() {
   for (const [targetPosition, registrationIndex] of [128, 129, 130].entries()) {
     const currentPosition = sessionCandidates.findIndex(
       (candidate) =>
-        candidate.registrationNumber === createRegistrationNumber(registrationIndex),
+        candidate.registrationNumber ===
+        createRegistrationNumber(registrationIndex),
     );
     if (currentPosition < 0) {
       throw new Error(`Missing sample test candidate ${registrationIndex}.`);
@@ -1285,12 +1272,16 @@ async function main() {
     const startedAt = session.startsAt!;
     const isInProgressSession = sessionOffset === 0;
     const isCompleted =
-      !isInProgressSession || candidate.index === 130 || participantOffset === 29;
+      !isInProgressSession ||
+      candidate.index === 130 ||
+      participantOffset === 29;
     const progress = isCompleted
       ? 40
-      : sampleProgress.get(candidate.index) ?? 18 + (participantOffset % 23);
+      : (sampleProgress.get(candidate.index) ?? 18 + (participantOffset % 23));
     const submittedAt = isCompleted
-      ? new Date(startedAt.getTime() + (isInProgressSession ? 40 : 90) * 60 * 1000)
+      ? new Date(
+          startedAt.getTime() + (isInProgressSession ? 40 : 90) * 60 * 1000,
+        )
       : null;
     const attemptId = `seed-test-attempt-${pad(candidate.index)}`;
     attempts.push({
@@ -1305,7 +1296,10 @@ async function main() {
         : ("GRADED" as const),
       startedAt,
       submittedAt,
-      connectionStatus: isInProgressSession && !isCompleted ? "ONLINE" as const : "OFFLINE" as const,
+      connectionStatus:
+        isInProgressSession && !isCompleted
+          ? ("ONLINE" as const)
+          : ("OFFLINE" as const),
       score: isInProgressSession && !isCompleted ? null : score.finalScore,
       correctCount:
         isInProgressSession && !isCompleted
@@ -1334,12 +1328,13 @@ async function main() {
           testAttemptId: attemptId,
           questionId,
           selectedOptionId: answered ? correctOptionId : null,
-          isCorrect: answered && (!isInProgressSession || isCompleted) ? true : null,
+          isCorrect:
+            answered && (!isInProgressSession || isCompleted) ? true : null,
           pointsAwarded:
             answered && (!isInProgressSession || isCompleted)
               ? subjectScore / 10
               : null,
-          answeredAt: answered ? submittedAt ?? startedAt : null,
+          answeredAt: answered ? (submittedAt ?? startedAt) : null,
           createdAt: startedAt,
           updatedAt: submittedAt ?? startedAt,
         });
@@ -1369,8 +1364,8 @@ async function main() {
       skipDuplicates: true,
     });
   }
-  for (const attempt of attempts.filter((row) =>
-    row.testSessionId === sessionRows[0].id,
+  for (const attempt of attempts.filter(
+    (row) => row.testSessionId === sessionRows[0].id,
   )) {
     for (const subject of TEST_SUBJECTS) {
       for (let questionOffset = 0; questionOffset < 10; questionOffset += 1) {
@@ -1444,7 +1439,10 @@ async function main() {
   assertCount("Sesi tes", seededSessions.length, 10);
   assertCount(
     "Peserta terjadwal",
-    seededSessions.reduce((total, session) => total + session._count.testSessionAttempts, 0),
+    seededSessions.reduce(
+      (total, session) => total + session._count.testSessionAttempts,
+      0,
+    ),
     TEST_PARTICIPANT_COUNT,
   );
   assertCount(
@@ -1454,17 +1452,20 @@ async function main() {
   );
   assertCount(
     "Peserta sedang mengerjakan sesi 1",
-    sessionOneAttempts.filter((attempt) => attempt.status === "IN_PROGRESS").length,
+    sessionOneAttempts.filter((attempt) => attempt.status === "IN_PROGRESS")
+      .length,
     28,
   );
   assertCount(
     "Peserta selesai sesi 1",
-    sessionOneAttempts.filter((attempt) => attempt.status === "SUBMITTED").length,
+    sessionOneAttempts.filter((attempt) => attempt.status === "SUBMITTED")
+      .length,
     2,
   );
   assertCount(
     "Peserta belum mulai sesi 1",
-    sessionOneAttempts.filter((attempt) => attempt.status === "NOT_STARTED").length,
+    sessionOneAttempts.filter((attempt) => attempt.status === "NOT_STARTED")
+      .length,
     0,
   );
   for (const [registrationIndex, expectedProgress] of [
@@ -1503,7 +1504,7 @@ async function main() {
   });
 
   const selectionResults = [];
-  for (const majorCode of ["RPL", "TKJ"] as const) {
+  for (const [majorCode] of DEMO_MAJOR_DISTRIBUTION) {
     const majorCandidates = rankedCandidates
       .filter((candidate) => candidate.majorCode === majorCode)
       .sort(
@@ -1515,7 +1516,7 @@ async function main() {
     for (const [offset, candidate] of majorCandidates.entries()) {
       const rank = offset + 1;
       const status: "FAIL" | "PASS" | "WAITLIST" =
-        candidate.finalScore < 70 ? "FAIL" : rank <= 120 ? "PASS" : "WAITLIST";
+        candidate.finalScore < 70 ? "FAIL" : rank <= 40 ? "PASS" : "WAITLIST";
       selectionResults.push({
         id: `seed-selection-${pad(candidate.index)}`,
         registrationId: candidate.registrationId,
@@ -2020,21 +2021,18 @@ async function main() {
         where: { id: { startsWith: "seed-selection-" }, status: "FAIL" },
       }),
     ]);
-  assertCount("Hasil lulus", paidResultCount, 240);
-  assertCount("Hasil cadangan", waitlistResultCount, 30);
-  assertCount("Hasil tidak lulus", failedResultCount, 30);
-  assertCount(
-    "Peserta seleksi RPL",
-    selectionResults.filter((result) => result.majorId === majorIds.get("RPL"))
-      .length,
-    160,
-  );
-  assertCount(
-    "Peserta seleksi TKJ",
-    selectionResults.filter((result) => result.majorId === majorIds.get("TKJ"))
-      .length,
-    140,
-  );
+  assertCount("Hasil lulus", paidResultCount, 235);
+  assertCount("Hasil cadangan", waitlistResultCount, 40);
+  assertCount("Hasil tidak lulus", failedResultCount, 25);
+  for (const [majorCode, expected] of TEST_PARTICIPANT_LIMITS) {
+    assertCount(
+      `Peserta seleksi ${majorCode}`,
+      selectionResults.filter(
+        (result) => result.majorId === majorIds.get(majorCode),
+      ).length,
+      expected,
+    );
+  }
   const [assessmentCount, eligibleAssessmentCount, ineligibleAssessmentCount] =
     await Promise.all([
       prisma.eligibilityAssessment.count({
@@ -2054,25 +2052,20 @@ async function main() {
       }),
     ]);
   assertCount("Peserta selesai TKA", assessmentCount, 300);
-  assertCount("Peserta memenuhi ambang TKA", eligibleAssessmentCount, 270);
-  assertCount("Peserta di bawah ambang TKA", ineligibleAssessmentCount, 30);
+  assertCount("Peserta memenuhi ambang TKA", eligibleAssessmentCount, 275);
+  assertCount("Peserta di bawah ambang TKA", ineligibleAssessmentCount, 25);
   const seededScores = [...scoreByRegistration.values()].map(
     (score) => score.finalScore,
   );
-  const scoreBands = {
-    below70: seededScores.filter((score) => score < 70).length,
-    from70To79: seededScores.filter((score) => score >= 70 && score < 80).length,
-    from80To899: seededScores.filter((score) => score >= 80 && score < 90).length,
-    above90: seededScores.filter((score) => score > 90).length,
-  };
-  assertCount("Nilai di bawah 70", scoreBands.below70, 30);
-  assertCount("Nilai 70-79,9", scoreBands.from70To79, 120);
-  assertCount("Nilai 80-89,9", scoreBands.from80To899, 122);
-  assertCount("Nilai di atas 90", scoreBands.above90, 28);
+  assertCount(
+    "Nilai di bawah 70",
+    seededScores.filter((score) => score < 70).length,
+    25,
+  );
   assertCount(
     "Peserta memenuhi ambang",
     seededScores.filter((score) => score >= 70).length,
-    270,
+    275,
   );
 
   const exampleResults = await prisma.selectionResult.findMany({
@@ -2096,8 +2089,8 @@ async function main() {
   const expectedExamples = new Map([
     [registrationId(128), { rank: 12, status: "PASS", score: 88.5 }],
     [registrationId(129), { rank: 18, status: "PASS", score: 86 }],
-    [registrationId(130), { rank: 151, status: "FAIL", score: 68 }],
-    [registrationId(132), { rank: 121, status: "WAITLIST", score: 74 }],
+    [registrationId(130), { rank: 60, status: "FAIL", score: 68 }],
+    [registrationId(132), { rank: 41, status: "WAITLIST", score: 74 }],
   ]);
   for (const result of exampleResults) {
     const expected = expectedExamples.get(result.registrationId);

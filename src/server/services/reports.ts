@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { previousAcademicYear } from "@/config/site";
 import { prisma } from "@/server/db";
+import { listMajors } from "@/server/services/majors";
 import {
   calculateReportMetrics,
   parseReportPeriod,
@@ -101,7 +101,7 @@ export async function getReportSummary(filters: ReportFilters) {
     paidInvoices,
     completedTests,
     passedResults,
-    quota,
+    majors,
     previousSetting,
   ] = await Promise.all([
     prisma.registration.findMany({
@@ -133,16 +133,15 @@ export async function getReportSummary(filters: ReportFilters) {
       distinct: ["registrationId"],
       select: { registrationId: true },
     }),
-    prisma.major.aggregate({
-      where: { isActive: true },
-      _sum: { quota: true },
-    }),
+    listMajors({ activeOnly: true }),
     prisma.siteSetting.findUnique({
       where: { key: "report_previous_year_registrants" },
       select: { value: true },
     }),
   ]);
-  const majorCounts = new Map<string, { name: string; count: number }>();
+  const majorCounts = new Map(
+    majors.map((major) => [major.code, { name: major.name, count: 0 }]),
+  );
   let validDocuments = 0;
   for (const registration of registrations) {
     const current = majorCounts.get(registration.primaryMajor.code) ?? {
@@ -168,24 +167,20 @@ export async function getReportSummary(filters: ReportFilters) {
     paidRegistrations,
     tkaParticipants: completedTests.length,
     passedRegistrations: passedResults.length,
-    quota: quota._sum.quota ?? 0,
+    quota: majors.reduce((total, major) => total + major.quota, 0),
     previousRegistrants:
       Number.isFinite(previousRegistrants) && previousRegistrants >= 0
         ? previousRegistrants
         : 0,
-    majorCounts: [...majorCounts.entries()].map(([code, value]) => ({
-      code,
-      name: value.name,
-      count: value.count,
+    majorCounts: majors.map((major) => ({
+      code: major.code,
+      name: major.name,
+      count: majorCounts.get(major.code)?.count ?? 0,
     })),
   });
   return {
     ...metrics,
     period: filters,
-    yearComparison: {
-      previousAcademicYear,
-      previousRegistrants: metrics.previousRegistrants,
-    },
   };
 }
 

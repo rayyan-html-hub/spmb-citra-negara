@@ -186,7 +186,7 @@ export function ReportManager({
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
-          detail={`${percentGrowth}${formatPercent(summary.growthPercent)}% vs ${formatNumber(summary.previousRegistrants)} tahun lalu · ${summary.yearComparison.previousAcademicYear}`}
+          detail={`${percentGrowth}${formatPercent(summary.growthPercent)}% vs ${formatNumber(summary.previousRegistrants)} pendaftar tahun lalu`}
           icon={<FileText aria-hidden="true" size={18} />}
           label="Total pendaftar"
           value={formatNumber(summary.totalRegistrants)}

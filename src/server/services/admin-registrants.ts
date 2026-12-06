@@ -4,7 +4,7 @@ import { prisma } from "@/server/db";
 
 export const REGISTRANTS_PAGE_SIZE = 5;
 
-export type RegistrantMajorFilter = "ALL" | "RPL" | "TKJ";
+export type RegistrantMajorFilter = "ALL" | string;
 export type RegistrantStatusFilter =
   "ALL" | "VERIFIED" | "UNDER_REVIEW" | "NEEDS_REVISION";
 

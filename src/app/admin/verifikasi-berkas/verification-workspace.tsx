@@ -43,7 +43,7 @@ type Detail = NonNullable<
 type Filters = {
   search: string;
   status: VerificationStatusFilter;
-  major: "ALL" | "RPL" | "TKJ";
+  major: "ALL" | string;
 };
 type Feedback = { variant: "success" | "error"; title: string };
 
@@ -111,11 +111,13 @@ export function VerificationWorkspace({
   filters,
   listing,
   selectedId,
+  majors,
 }: {
   detail: Detail | null;
   filters: Filters;
   listing: Queue;
   selectedId: string | null;
+  majors: { id: string; code: string; name: string }[];
 }) {
   const router = useRouter();
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
@@ -292,8 +294,11 @@ export function VerificationWorkspace({
               name="major"
             >
               <option value="ALL">Semua jurusan</option>
-              <option value="RPL">RPL</option>
-              <option value="TKJ">TKJ</option>
+              {majors.map((major) => (
+                <option key={major.id} value={major.code}>
+                  {major.code === "PH" ? major.name : major.code}
+                </option>
+              ))}
             </Select>
             <Button className="w-full" size="sm" type="submit">
               Terapkan filter

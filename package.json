@@ -12,7 +12,9 @@
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
-    "db:reset-demo": "tsx prisma/reset-demo.ts && prisma db seed"
+    "db:seed:base": "tsx prisma/seed-base.ts",
+    "db:seed:demo": "tsx prisma/seed-demo.ts",
+    "db:reset-demo": "tsx prisma/reset-demo.ts && npm run db:seed:demo"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

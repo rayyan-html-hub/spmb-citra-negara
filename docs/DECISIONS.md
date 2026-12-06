@@ -1,5 +1,11 @@
 # Keputusan Teknis
 
+## Seed Dasar dan Demo
+
+- `Major` menjadi sumber data jurusan; urutan daftar berasal dari `sortOrder`, dan kuota awal enam jurusan adalah 40 kursi per jurusan.
+- `db:seed:base` memakai upsert: ia membuat konfigurasi awal dan akun admin dari `ADMIN_EMAIL`/`ADMIN_PASSWORD`, tetapi tidak menimpa biaya/pengaturan yang telah ada, kuota jurusan yang sudah diubah, maupun status gelombang setelah pembuatan awal.
+- `db:seed:demo` hanya untuk development dan menolak `NODE_ENV=production`. Seed demo mensyaratkan seed dasar sudah dijalankan; reset demo tetap dibatasi pada ID berawalan `seed-`.
+
 ## Login Admin dan OTP
 
 - Login memakai pembatas Better Auth yang tersimpan di database: maksimal 5 permintaan per alamat IP selama 60 detik pada endpoint email/password.
@@ -32,5 +38,5 @@
 - Target penerima disimpan sebagai tipe plus nilai (semua siswa, gelombang, jurusan, atau status pendaftaran). Setiap siswa mendapat satu Notification dan satu receipt dalam transaksi publikasi; email dikirim setelah commit agar kegagalan penyedia email tidak membatalkan notifikasi di portal.
 - Lampiran pengumuman disimpan sebagai Vercel Blob privat dengan nama acak, validasi magic bytes, dan batas 5 MB. Akses melalui route handler berautentikasi dan dibatasi ke admin atau penerima yang dituju.
 - Route `/api/cron/publish-announcements` hanya menerima Bearer `CRON_SECRET`; Vercel Cron memanggilnya setiap lima menit. Nilai rahasia harus ditetapkan terpisah di tiap environment.
-- Laporan operasional dihitung dari gelombang dan periode aktif di database. Perbandingan cohort 2026/2027 disimpan di SiteSetting (`report_previous_year_registrants`) karena dataset operasional seeded berisi cohort 2027/2028.
+- Laporan operasional dihitung dari gelombang dan periode aktif di database. Jumlah pendaftar tahun sebelumnya disimpan di SiteSetting (`report_previous_year_registrants`) karena dataset operasional seeded berisi cohort 2027/2028.
 - Ekspor langsung dihasilkan dan setiap permintaan dicatat pada `ReportExport`; ekspor CSV dan XLSX diproses bertahap, sementara berkas PDF menggunakan stream renderer. Riwayat dapat menghasilkan ulang format berdasarkan filter yang tercatat.

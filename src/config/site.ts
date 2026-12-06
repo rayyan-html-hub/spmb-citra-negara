@@ -1,6 +1,5 @@
 export const academicYear = "2027/2028";
 export const year = 2027;
-export const previousAcademicYear = "2026/2027";
 
 function padNumber(value: number, width = 5) {
   return String(value).padStart(width, "0");

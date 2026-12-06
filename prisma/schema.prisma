@@ -429,9 +429,12 @@ model Major {
   id                     String                @id @default(cuid())
   code                   String                @unique
   name                   String
-  description            String?
-  quota                  Int                   @default(120)
+  shortDescription       String                @default("")
+  description            String                @default("")
+  careerProspects        String[]              @default([])
+  quota                  Int                   @default(40)
   isActive               Boolean               @default(true)
+  sortOrder              Int                   @default(0)
   primaryRegistrations   Registration[]        @relation("PrimaryMajor")
   alternateRegistrations Registration[]        @relation("AlternateMajor")
   invoices               Invoice[]
@@ -444,6 +447,7 @@ model Major {
   updatedAt              DateTime              @updatedAt
 
   @@index([isActive])
+  @@index([sortOrder])
   @@index([createdAt])
 }
 

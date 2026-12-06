@@ -24,7 +24,7 @@ type ActionResult =
 
 const ruleSchema = z.object({
   minimumScore: z.number().finite().min(0).max(100),
-  majorCode: z.enum(["ALL", "RPL", "TKJ"]),
+  majorCode: z.string().trim().min(1).max(16),
 });
 
 const previewSchema = ruleSchema;
@@ -61,7 +61,7 @@ function statusLabel(status: EligibilityStatus) {
   }
 }
 
-async function getWaveAndScope(majorCode: "ALL" | "RPL" | "TKJ") {
+async function getWaveAndScope(majorCode: string) {
   const [wave, major] = await Promise.all([
     prisma.wave.findUnique({
       where: { sequence: 1 },
@@ -70,7 +70,7 @@ async function getWaveAndScope(majorCode: "ALL" | "RPL" | "TKJ") {
     majorCode === "ALL"
       ? Promise.resolve(null)
       : prisma.major.findUnique({
-          where: { code: majorCode },
+          where: { code: majorCode, isActive: true },
           select: { id: true },
         }),
   ]);
@@ -236,7 +236,7 @@ export async function saveEligibilityRule(input: unknown): Promise<ActionResult>
 export async function recalculateEligibility(input: unknown = {}): Promise<ActionResult> {
   const access = await requireRole("ADMIN");
   const parsed = z
-    .object({ majorCode: z.enum(["ALL", "RPL", "TKJ"]).default("ALL") })
+    .object({ majorCode: z.string().trim().min(1).max(16).default("ALL") })
     .safeParse(input);
   if (!parsed.success) return invalidInput(parsed.error);
   const scope = await getWaveAndScope(parsed.data.majorCode);

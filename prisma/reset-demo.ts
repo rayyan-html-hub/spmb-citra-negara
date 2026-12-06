@@ -1,9 +1,11 @@
 import { config } from "dotenv";
 import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "../src/generated/prisma/client";
+import { assertDemoSeedAllowed } from "./seed-demo-guard";
 
 config({ path: ".env.local" });
 config();
+assertDemoSeedAllowed();
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {

@@ -106,6 +106,8 @@ async function AdminDashboardContent() {
         {data.pendingPayments} bukti pembayaran menunggu verifikasi
         <span className="px-2 text-green">·</span>
         {data.scheduledAnnouncements} pengumuman terjadwal
+        <span className="px-2 text-green">·</span>
+        Kuota {formatNumber(data.totalQuota)} kursi · {data.activeMajorCount} jurusan aktif
       </div>
 
       <section
