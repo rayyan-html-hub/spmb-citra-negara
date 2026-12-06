@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  createReceiptNumber,
-  createRefundNumber,
-  year,
-} from "@/config/site";
+import { createReceiptNumber, year } from "@/config/site";
 
 /**
  * Aturan murni (tanpa database) untuk halaman Pembayaran admin.
@@ -79,6 +75,23 @@ export type FeeSettingsInput = z.infer<typeof feeSettingsSchema>;
 
 export const paymentIdSchema = z.string().trim().min(1).max(64);
 
+export const paymentFailureReasons = [
+  "PROOF_REJECTED",
+  "EXPIRED",
+  "CANCELLED",
+  "GATEWAY_FAILED",
+  "AMOUNT_MISMATCH",
+] as const;
+export type PaymentFailureReason = (typeof paymentFailureReasons)[number];
+
+export const paymentFailureReasonLabels: Record<PaymentFailureReason, string> = {
+  PROOF_REJECTED: "Bukti ditolak",
+  EXPIRED: "Kedaluwarsa",
+  CANCELLED: "Dibatalkan",
+  GATEWAY_FAILED: "Gangguan gateway",
+  AMOUNT_MISMATCH: "Nominal tidak sesuai",
+};
+
 export const rejectProofSchema = z.object({
   paymentId: paymentIdSchema,
   note: z
@@ -88,46 +101,20 @@ export const rejectProofSchema = z.object({
     .max(500, "Catatan penolakan maksimal 500 karakter."),
 });
 
-export const refundRequestSchema = z.object({
-  invoiceNumber: z
-    .string()
-    .trim()
-    .min(1, "Nomor tagihan wajib diisi.")
-    .max(40, "Nomor tagihan tidak valid."),
-  amount: z
-    .number({ error: "Nominal refund harus berupa angka." })
-    .int("Nominal refund harus bilangan bulat.")
-    .positive("Nominal refund harus lebih dari Rp0.")
-    .max(100_000_000, "Nominal refund terlalu besar."),
-  reason: z
-    .string()
-    .trim()
-    .min(10, "Alasan refund minimal 10 karakter.")
-    .max(500, "Alasan refund maksimal 500 karakter."),
-  evidence: z
-    .string()
-    .trim()
-    .max(300, "Referensi bukti maksimal 300 karakter.")
-    .optional(),
-});
-
-export const refundIdSchema = z.object({
-  refundId: paymentIdSchema,
-});
-
-export const rejectRefundSchema = z.object({
-  refundId: paymentIdSchema,
+export const markPaymentFailedSchema = z.object({
+  paymentId: paymentIdSchema,
+  reason: z.enum(paymentFailureReasons),
   note: z
     .string()
     .trim()
-    .min(10, "Catatan penolakan minimal 10 karakter.")
-    .max(500, "Catatan penolakan maksimal 500 karakter."),
+    .min(10, "Catatan minimal 10 karakter.")
+    .max(500, "Catatan maksimal 500 karakter."),
 });
 
 export const transactionFilterSchema = z.object({
   search: z.string().trim().max(80).default(""),
   status: z
-    .enum(["ALL", "UNPAID", "AWAITING", "PAID", "REFUNDED"])
+    .enum(["ALL", "UNPAID", "AWAITING", "PAID", "FAILED"])
     .default("ALL"),
   method: z.enum(["ALL", ...activePaymentMethods]).default("ALL"),
   page: z.number().int().min(1).max(10_000).default(1),
@@ -149,8 +136,7 @@ export type TransactionStatusKey =
   | "UNPAID"
   | "AWAITING"
   | "PAID"
-  | "REFUNDED"
-  | "PARTIALLY_REFUNDED"
+  | "FAILED"
   | "EXPIRED"
   | "CANCELLED";
 
@@ -158,8 +144,7 @@ export const transactionStatusLabels: Record<TransactionStatusKey, string> = {
   UNPAID: "Belum dibayar",
   AWAITING: "Perlu verifikasi",
   PAID: "Lunas",
-  REFUNDED: "Direfund",
-  PARTIALLY_REFUNDED: "Refund sebagian",
+  FAILED: "Gagal",
   EXPIRED: "Kedaluwarsa",
   CANCELLED: "Dibatalkan",
 };
@@ -168,22 +153,11 @@ export function deriveTransactionStatus(input: {
   invoiceStatus: string;
   paymentStatus: string;
   providerReference: string | null;
-  amount: number;
-  refundedAmount: number;
+  failedReason?: PaymentFailureReason | null;
 }): TransactionStatusKey {
-  const isPaid =
-    input.paymentStatus === "PAID" ||
-    input.paymentStatus === "PARTIALLY_REFUNDED" ||
-    input.paymentStatus === "REFUNDED" ||
-    input.invoiceStatus === "PAID" ||
-    input.invoiceStatus === "PARTIALLY_REFUNDED" ||
-    input.invoiceStatus === "REFUNDED";
+  if (input.paymentStatus === "FAILED" || input.failedReason) return "FAILED";
 
-  if (isPaid) {
-    if (input.refundedAmount >= input.amount && input.amount > 0) {
-      return "REFUNDED";
-    }
-    if (input.refundedAmount > 0) return "PARTIALLY_REFUNDED";
+  if (input.paymentStatus === "PAID" || input.invoiceStatus === "PAID") {
     return "PAID";
   }
   if (
@@ -211,7 +185,9 @@ export function transactionStatusTone(
 ): "green" | "yellow" | "red" | "gray" {
   if (status === "PAID") return "green";
   if (status === "AWAITING") return "yellow";
-  if (status === "EXPIRED" || status === "CANCELLED") return "red";
+  if (status === "FAILED" || status === "EXPIRED" || status === "CANCELLED") {
+    return "red";
+  }
   return "gray";
 }
 
@@ -247,47 +223,6 @@ export function calculateFeeTotal(fees: {
   return fees.registrationFee + fees.testFee + fees.serviceFee;
 }
 
-export function refundableAmount(paidAmount: number, committedRefunds: number) {
-  return Math.max(0, paidAmount - committedRefunds);
-}
-
-export function assertRefundAmount(input: {
-  paidAmount: number;
-  committedRefunds: number;
-  requestedAmount: number;
-}) {
-  const available = refundableAmount(input.paidAmount, input.committedRefunds);
-  if (available <= 0) {
-    throw new PaymentRuleError(
-      "Tagihan ini sudah tidak memiliki nominal yang bisa direfund.",
-    );
-  }
-  if (input.requestedAmount > available) {
-    throw new PaymentRuleError(
-      `Nominal refund melebihi sisa yang bisa direfund (${formatRupiah(available)}).`,
-    );
-  }
-}
-
-export function summarizeRefundState(input: {
-  paidAmount: number;
-  succeededRefunds: number;
-}): "PAID" | "PARTIALLY_REFUNDED" | "REFUNDED" {
-  if (input.succeededRefunds <= 0) return "PAID";
-  if (input.succeededRefunds >= input.paidAmount) return "REFUNDED";
-  return "PARTIALLY_REFUNDED";
-}
-
-/** Nomor urut berikutnya dari daftar nomor berpola PREFIX-YYYY-NNN. */
-export function nextRefundNumber(existing: (string | null)[]) {
-  let max = 0;
-  for (const value of existing) {
-    const match = value?.match(/^RF-\d{4}-(\d+)$/);
-    if (match) max = Math.max(max, Number(match[1]));
-  }
-  return createRefundNumber(max + 1);
-}
-
 /** KWT-2027-00129 untuk pendaftar CN-2027-00129. */
 export function receiptNumberForRegistration(registrationNumber: string) {
   const match = registrationNumber.match(/(\d+)$/);
@@ -298,27 +233,30 @@ export function receiptNumberForRegistration(registrationNumber: string) {
 }
 
 export type ReconciliationInput = {
+  status: "PAID" | "FAILED";
   amount: number;
   hasTransactionId: boolean;
-  refundedAmount: number;
+  failedReason: PaymentFailureReason | null;
 };
 
-/**
- * Rekonsiliasi internal: pembayaran lunas yang punya ID transaksi dan belum
- * direfund dianggap cocok. Selebihnya masuk selisih dan perlu ditinjau.
- */
 export function reconcilePayments(payments: ReconciliationInput[]) {
   let matchedCount = 0;
   let mismatchCount = 0;
   let mismatchAmount = 0;
   for (const payment of payments) {
-    if (payment.hasTransactionId && payment.refundedAmount <= 0) {
+    if (payment.failedReason === "AMOUNT_MISMATCH") {
+      mismatchCount += 1;
+      mismatchAmount += payment.amount;
+      continue;
+    }
+    if (payment.status === "PAID" && payment.hasTransactionId) {
       matchedCount += 1;
       continue;
     }
-    mismatchCount += 1;
-    mismatchAmount +=
-      payment.refundedAmount > 0 ? payment.refundedAmount : payment.amount;
+    if (payment.status === "PAID" && !payment.hasTransactionId) {
+      mismatchCount += 1;
+      mismatchAmount += payment.amount;
+    }
   }
   return {
     matchedCount,

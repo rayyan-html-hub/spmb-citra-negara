@@ -13,10 +13,6 @@ export function createInvoiceNumber(sequence: number) {
   return `INV/CN/${year}/${padNumber(sequence)}`;
 }
 
-export function createRefundNumber(sequence: number) {
-  return `RF-${year}-${padNumber(sequence, 3)}`;
-}
-
 export function createReceiptNumber(sequence: number) {
   return `KWT-${year}-${padNumber(sequence)}`;
 }

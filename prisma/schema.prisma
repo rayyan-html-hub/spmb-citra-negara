@@ -73,8 +73,6 @@ enum InvoiceStatus {
   PAID
   OVERDUE
   CANCELLED
-  REFUNDED
-  PARTIALLY_REFUNDED
 }
 
 enum PaymentStatus {
@@ -83,8 +81,6 @@ enum PaymentStatus {
   FAILED
   EXPIRED
   CANCELLED
-  PARTIALLY_REFUNDED
-  REFUNDED
 }
 
 enum PaymentMethod {
@@ -96,12 +92,12 @@ enum PaymentMethod {
   OTHER
 }
 
-enum RefundStatus {
-  REQUESTED
-  PROCESSING
-  SUCCEEDED
-  FAILED
-  REJECTED
+enum PaymentFailureReason {
+  PROOF_REJECTED
+  EXPIRED
+  CANCELLED
+  GATEWAY_FAILED
+  AMOUNT_MISMATCH
 }
 
 enum QuestionBankStatus {
@@ -227,7 +223,7 @@ enum AuditAction {
   PUBLISH
   EXPORT
   PAYMENT
-  REFUND
+  PAYMENT_FAILED
 }
 
 enum SiteSettingType {
@@ -539,7 +535,6 @@ model Invoice {
   major           Major?        @relation(fields: [majorId], references: [id], onDelete: SetNull)
   payments        Payment[]
   receipts        Receipt[]
-  refunds         Refund[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
@@ -562,35 +557,17 @@ model Payment {
   paidAt                DateTime?
   expiresAt             DateTime?
   failureMessage        String?
+  failedReason          PaymentFailureReason?
+  failedNote            String?
+  failedAt              DateTime?
   webhookPayload        Json?
   invoice               Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  refunds               Refund[]
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
   @@index([status])
+  @@index([failedReason])
   @@index([invoiceId])
-  @@index([createdAt])
-}
-
-model Refund {
-  id          String       @id @default(cuid())
-  invoiceId   String
-  paymentId   String?
-  status      RefundStatus @default(REQUESTED)
-  amount      Int
-  reason      String
-  providerId  String?      @unique
-  requestedAt DateTime     @default(now())
-  processedAt DateTime?
-  invoice     Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: SetNull)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-
-  @@index([status])
-  @@index([invoiceId])
-  @@index([paymentId])
   @@index([createdAt])
 }
 

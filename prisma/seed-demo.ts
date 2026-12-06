@@ -6,7 +6,6 @@ import {
   createInvoiceNumber,
   createReceiptNumber,
   createReconciliationNumber,
-  createRefundNumber,
   createRegistrationNumber,
   year,
 } from "../src/config/site";
@@ -15,6 +14,7 @@ import { averageTkaScore } from "../src/lib/tka-scoring";
 const REGISTRATION_COUNT = 480;
 const PAID_COUNT = 320;
 const PENDING_PAYMENT_COUNT = 8;
+const FAILED_PAYMENT_COUNT = 4;
 const TEST_PARTICIPANT_COUNT = 300;
 const IDR_TOTAL = 350_000;
 const DEMO_MAJOR_DISTRIBUTION = [
@@ -314,16 +314,23 @@ function buildDocumentStatusByIndex() {
 }
 
 function buildPaymentStatusByIndex() {
-  const result = new Map<number, "PAID" | "WAITING" | "UNPAID">();
+  const result = new Map<number, "PAID" | "WAITING" | "UNPAID" | "FAILED">();
   for (const index of [129, 133, 134, 135, 136, 137, 138, 139]) {
     result.set(index, "WAITING");
   }
   result.set(128, "UNPAID");
   result.set(130, "UNPAID");
+  for (const index of [140, 141, 142, 143]) {
+    result.set(index, "FAILED");
+  }
 
   let paidCount = 0;
   for (let index = 1; index <= REGISTRATION_COUNT; index += 1) {
-    if (result.get(index) === "WAITING" || result.get(index) === "UNPAID") {
+    if (
+      result.get(index) === "WAITING" ||
+      result.get(index) === "UNPAID" ||
+      result.get(index) === "FAILED"
+    ) {
       continue;
     }
     if (paidCount < PAID_COUNT) {
@@ -770,6 +777,12 @@ async function main() {
   if (pendingVerification.size !== PENDING_PAYMENT_COUNT) {
     throw new Error("The pending payment count must be exactly eight.");
   }
+  if (
+    [...paymentStatuses.entries()].filter(([, status]) => status === "FAILED")
+      .length !== FAILED_PAYMENT_COUNT
+  ) {
+    throw new Error("The failed payment count must be exactly four.");
+  }
   const invoiceRows = candidates.map((candidate) => {
     const state = paymentStatuses.get(candidate.index);
     if (!state) {
@@ -812,6 +825,25 @@ async function main() {
     const isRizky = candidate.index === 128;
     const isNadia = candidate.index === 129;
     const isAlya = candidate.index === 131;
+    const isFailed = state === "FAILED";
+    const failureReason =
+      candidate.index === 140 || candidate.index === 141
+        ? ("PROOF_REJECTED" as const)
+        : candidate.index === 142
+          ? ("EXPIRED" as const)
+          : candidate.index === 143
+            ? ("GATEWAY_FAILED" as const)
+            : null;
+    const failureNote =
+      candidate.index === 140
+        ? "Nominal pada bukti tidak sesuai tagihan."
+        : candidate.index === 141
+          ? "Nama pemilik rekening tidak sesuai data pendaftar."
+          : candidate.index === 142
+            ? "Batas waktu pembayaran telah berakhir."
+            : candidate.index === 143
+              ? "Transaksi tidak dapat diproses oleh penyedia pembayaran."
+              : null;
     const method = isRizky
       ? "VIRTUAL_ACCOUNT"
       : isNadia
@@ -825,9 +857,14 @@ async function main() {
     return {
       id: `seed-payment-${pad(candidate.index)}`,
       invoiceId: `seed-invoice-${pad(candidate.index)}`,
-      status: state === "PAID" ? ("PAID" as const) : ("PENDING" as const),
+      status:
+        state === "PAID"
+          ? ("PAID" as const)
+          : isFailed
+            ? ("FAILED" as const)
+            : ("PENDING" as const),
       method,
-      amount: IDR_TOTAL,
+      amount: isFailed ? 100_000 : IDR_TOTAL,
       provider: method === "VIRTUAL_ACCOUNT" ? "BNI VA" : "midtrans",
       providerOrderId: `seed-order-${pad(candidate.index)}`,
       providerTransactionId:
@@ -842,10 +879,13 @@ async function main() {
               ? `PAY-${year}0113-${pad(candidate.index, 4)}`
               : null,
       paidAt,
-      expiresAt: state === "PAID" ? null : wib("01-16T23:59:00"),
+      expiresAt: state === "PAID" || isFailed ? null : wib("01-16T23:59:00"),
       failureMessage: isWaiting
         ? "Bukti transfer diunggah; menunggu verifikasi admin."
-        : null,
+        : failureNote,
+      failedReason: failureReason,
+      failedNote: failureNote,
+      failedAt: isFailed ? wib("01-16T09:30:00") : null,
       createdAt: candidate.registrationAt,
       updatedAt: wib("01-16T10:30:00"),
     };
@@ -853,10 +893,7 @@ async function main() {
   await prisma.payment.createMany({ data: paymentRows, skipDuplicates: true });
 
   const alya = candidates.find((candidate) => candidate.index === 131);
-  const refundPayment = candidates.find(
-    (candidate) => paymentStatuses.get(candidate.index) === "PAID",
-  );
-  if (!alya || !refundPayment) {
+  if (!alya) {
     throw new Error("Required payment examples could not be resolved.");
   }
   await prisma.receipt.createMany({
@@ -872,25 +909,6 @@ async function main() {
     ],
     skipDuplicates: true,
   });
-  await prisma.refund.createMany({
-    data: [
-      {
-        id: `seed-refund-${year}-001`,
-        invoiceId: `seed-invoice-${pad(refundPayment.index)}`,
-        paymentId: `seed-payment-${pad(refundPayment.index)}`,
-        status: "SUCCEEDED",
-        amount: IDR_TOTAL,
-        reason: "Pembayaran ganda",
-        providerId: createRefundNumber(1),
-        requestedAt: wib("01-16T09:00:00"),
-        processedAt: wib("01-16T10:00:00"),
-        createdAt: wib("01-16T09:00:00"),
-        updatedAt: wib("01-16T10:00:00"),
-      },
-    ],
-    skipDuplicates: true,
-  });
-
   const questionBankRows = [];
   const questionRows = [];
   const questionOptionRows = [];
@@ -1715,6 +1733,37 @@ async function main() {
     },
     createdAt: wib("01-16T10:20:00"),
   });
+  for (const index of [140, 141, 142, 143]) {
+    const reason =
+      index === 140 || index === 141
+        ? "PROOF_REJECTED"
+        : index === 142
+          ? "EXPIRED"
+          : "GATEWAY_FAILED";
+    const note =
+      index === 140
+        ? "Nominal pada bukti tidak sesuai tagihan."
+        : index === 141
+          ? "Nama pemilik rekening tidak sesuai data pendaftar."
+          : index === 142
+            ? "Batas waktu pembayaran telah berakhir."
+            : "Transaksi tidak dapat diproses oleh penyedia pembayaran.";
+    notificationRows.push({
+      id: `seed-notification-payment-failed-${pad(index)}`,
+      userId: userId(index),
+      type: "PAYMENT" as const,
+      title: "Pembayaran gagal",
+      message: `Pembayaran gagal. ${note} Silakan buat pembayaran baru untuk tagihan ini.`,
+      href: "/siswa/pembayaran",
+      readAt: null,
+      metadata: {
+        invoiceNumber: createInvoiceNumber(index),
+        status: "FAILED",
+        reason,
+      },
+      createdAt: wib("01-16T09:30:00"),
+    });
+  }
   await prisma.notification.createMany({
     data: notificationRows,
     skipDuplicates: true,
@@ -1782,10 +1831,10 @@ async function main() {
         entity: "BankReconciliation",
         entityId: createReconciliationNumber(1, 16),
         changes: {
-          matchedTransactions: 319,
-          discrepancyCount: 1,
-          discrepancyAmount: IDR_TOTAL,
-          status: "REVIEW",
+          matchedTransactions: PAID_COUNT,
+          discrepancyCount: 0,
+          discrepancyAmount: 0,
+          status: "MATCHED",
         },
         createdAt: wib("01-16T10:30:00"),
       },
@@ -1845,7 +1894,6 @@ async function main() {
     }),
     prisma.auditLog.count({ where: { id: { startsWith: "seed-audit-" } } }),
     prisma.receipt.count({ where: { id: `seed-receipt-${year}-00131` } }),
-    prisma.refund.count({ where: { id: `seed-refund-${year}-001` } }),
   ]);
   const expectedSeededCounts = [
     REGISTRATION_COUNT,
@@ -1868,9 +1916,8 @@ async function main() {
     3,
     REGISTRATION_COUNT * 2,
     3,
-    REGISTRATION_COUNT * 2 + 1,
+    REGISTRATION_COUNT * 2 + 5,
     5,
-    1,
     1,
   ];
   const seededLabels = [
@@ -1897,7 +1944,6 @@ async function main() {
     "Notification",
     "AuditLog",
     "Receipt",
-    "Refund",
   ];
   seededCounts.forEach((count, index) =>
     assertCount(seededLabels[index], count, expectedSeededCounts[index]),
@@ -1940,6 +1986,7 @@ async function main() {
     prisma.payment.count({
       where: {
         id: { startsWith: "seed-payment-" },
+        status: "PENDING",
         failureMessage: { not: null },
       },
     }),
@@ -1960,8 +2007,25 @@ async function main() {
   assertCount(
     "Pembayaran pending termasuk belum dibayar",
     evidenceCount,
-    REGISTRATION_COUNT - PAID_COUNT,
+    REGISTRATION_COUNT - PAID_COUNT - FAILED_PAYMENT_COUNT,
   );
+  const [failedPaymentSummary, rejectedProofCount] = await Promise.all([
+    prisma.payment.aggregate({
+      where: { id: { startsWith: "seed-payment-" }, status: "FAILED" },
+      _count: { _all: true },
+      _sum: { amount: true },
+    }),
+    prisma.payment.count({
+      where: {
+        id: { startsWith: "seed-payment-" },
+        status: "FAILED",
+        failedReason: "PROOF_REJECTED",
+      },
+    }),
+  ]);
+  assertCount("Pembayaran gagal", failedPaymentSummary._count._all, FAILED_PAYMENT_COUNT);
+  assertCount("Nominal pembayaran gagal", failedPaymentSummary._sum.amount ?? 0, 400_000);
+  assertCount("Bukti ditolak", rejectedProofCount, 2);
 
   const publishedBankIds = TEST_SUBJECTS.map(
     (subject) => `seed-question-bank-${subject.code.toLowerCase()}-published`,

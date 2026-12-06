@@ -9,6 +9,7 @@ import {
   type ReportPeriod,
   type ReportType,
 } from "@/server/services/report-rules";
+import { paymentFailureReasonLabels } from "@/server/services/payment-rules";
 
 export type ReportFilters = ReportPeriod & { reportType: ReportType };
 export type ReportValue = string | number | Date | null;
@@ -59,6 +60,10 @@ export const reportColumns: Record<ReportType, ReportColumn[]> = {
     { key: "amount", label: "Nominal (Rp)", width: 18 },
     { key: "method", label: "Metode", width: 20 },
     { key: "status", label: "Status", width: 18 },
+    { key: "failedReason", label: "Alasan pembayaran gagal", width: 26 },
+    { key: "failedCount", label: "Pembayaran gagal (jumlah)", width: 24 },
+    { key: "failedAmount", label: "Pembayaran gagal (nominal Rp)", width: 28 },
+    { key: "netIncome", label: "Pemasukan bersih (Rp)", width: 24 },
     { key: "paidAt", label: "Tanggal bayar", width: 22 },
   ],
   ANNOUNCEMENT: [
@@ -362,6 +367,7 @@ export async function getReportRowsPage(
         amount: true,
         method: true,
         status: true,
+        failedReason: true,
         paidAt: true,
         invoice: {
           select: {
@@ -383,6 +389,12 @@ export async function getReportRowsPage(
       amount: row.amount,
       method: row.method ?? "—",
       status: row.status,
+      failedReason: row.failedReason
+        ? paymentFailureReasonLabels[row.failedReason]
+        : "—",
+      failedCount: row.status === "FAILED" ? 1 : 0,
+      failedAmount: row.status === "FAILED" ? row.amount : 0,
+      netIncome: row.status === "PAID" ? row.amount : 0,
       paidAt: row.paidAt,
     }));
   }

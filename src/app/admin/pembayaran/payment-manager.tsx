@@ -23,19 +23,20 @@ import {
   calculateFeeTotal,
   formatCompactRupiah,
   formatRupiah,
+  paymentFailureReasonLabels,
+  paymentFailureReasons,
   transactionStatusLabels,
   transactionStatusTone,
   type ActivePaymentMethod,
+  type PaymentFailureReason,
   type TransactionFilters,
 } from "@/server/services/payment-rules";
 import type { PaymentsPageData, TransactionRow } from "@/server/services/payments";
 import {
-  completeRefund,
   issueReceipt,
   loadTransactionsAction,
+  markPaymentFailed,
   rejectPaymentProof,
-  rejectRefund,
-  requestRefund,
   runReconciliation,
   saveFeeSettings,
   validatePaymentProof,
@@ -49,16 +50,8 @@ const statusFilterOptions: { value: TransactionFilters["status"]; label: string 
   { value: "UNPAID", label: "Belum dibayar" },
   { value: "AWAITING", label: "Perlu verifikasi" },
   { value: "PAID", label: "Lunas" },
-  { value: "REFUNDED", label: "Direfund" },
+  { value: "FAILED", label: "Gagal" },
 ];
-
-const refundStatusLabels: Record<string, { label: string; tone: "green" | "yellow" | "red" | "gray" }> = {
-  REQUESTED: { label: "Diajukan", tone: "yellow" },
-  PROCESSING: { label: "Diproses", tone: "yellow" },
-  SUCCEEDED: { label: "Selesai", tone: "green" },
-  FAILED: { label: "Gagal", tone: "red" },
-  REJECTED: { label: "Ditolak", tone: "red" },
-};
 
 function formatDateTime(value: Date | string) {
   return new Intl.DateTimeFormat("id-ID", {
@@ -104,6 +97,10 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
     page: 1,
   });
   const [detailRow, setDetailRow] = useState<TransactionRow | null>(null);
+  const [failedDetailId, setFailedDetailId] = useState<string | null>(null);
+  const [failTarget, setFailTarget] = useState<{ paymentId: string; name: string } | null>(null);
+  const [failureReason, setFailureReason] = useState<PaymentFailureReason>("GATEWAY_FAILED");
+  const [failureNote, setFailureNote] = useState("");
 
   // Bukti transfer
   const [selectedProofId, setSelectedProofId] = useState<string | null>(null);
@@ -115,15 +112,6 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
   const [testFee, setTestFee] = useState(String(data.fees.testFee));
   const [serviceFee, setServiceFee] = useState(String(data.fees.serviceFee));
   const [methods, setMethods] = useState<ActivePaymentMethod[]>(data.fees.methods);
-
-  // Refund
-  const [refundInvoice, setRefundInvoice] = useState("");
-  const [refundAmount, setRefundAmount] = useState("");
-  const [refundReason, setRefundReason] = useState("");
-  const [refundEvidence, setRefundEvidence] = useState("");
-  const [confirmRefund, setConfirmRefund] = useState(false);
-  const [rejectRefundId, setRejectRefundId] = useState<string | null>(null);
-  const [rejectRefundNote, setRejectRefundNote] = useState("");
 
   const proofs = data.awaitingProofs;
   const selectedProof = useMemo(
@@ -219,10 +207,11 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
       </div>
 
       <div className="flex flex-wrap gap-2">
+        <SectionAnchorButton href="#transaksi">Transaksi</SectionAnchorButton>
         <SectionAnchorButton href="#verifikasi-bukti">Verifikasi bukti</SectionAnchorButton>
         <SectionAnchorButton href="#biaya-metode">Biaya &amp; metode</SectionAnchorButton>
-        <SectionAnchorButton href="#refund-rekonsiliasi">Refund</SectionAnchorButton>
-        <SectionAnchorButton href="#refund-rekonsiliasi">Rekonsiliasi</SectionAnchorButton>
+        <SectionAnchorButton href="#pembayaran-gagal">Pembayaran gagal</SectionAnchorButton>
+        <SectionAnchorButton href="#rekonsiliasi">Rekonsiliasi</SectionAnchorButton>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -232,12 +221,12 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
           value={formatCompactRupiah(data.summary.grossAmount)}
         />
         <StatCard
-          detail={`${data.summary.refundCount.toLocaleString("id-ID")} transaksi dikembalikan`}
-          label="Refund selesai"
-          value={formatCompactRupiah(data.summary.refundedAmount)}
+          detail={`${data.summary.failedCount.toLocaleString("id-ID")} tagihan gagal`}
+          label="Pembayaran gagal"
+          value={formatCompactRupiah(data.summary.failedAmount)}
         />
         <StatCard
-          detail="Bruto dikurangi refund"
+          detail="Hanya pembayaran berstatus lunas"
           label="Penerimaan neto"
           value={formatCompactRupiah(data.summary.netAmount)}
         />
@@ -248,7 +237,7 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
         />
       </div>
 
-      <Card className="overflow-hidden p-0">
+      <Card className="overflow-hidden p-0" id="transaksi">
         <div className="flex flex-col gap-4 p-6">
           <h2 className="text-lg font-semibold text-ink">Transaksi terbaru</h2>
           <form
@@ -339,6 +328,11 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
                       onIssueReceipt={() =>
                         runAction(() => issueReceipt({ paymentId: row.paymentId }), "Kuitansi diterbitkan")
                       }
+                      onMarkFailed={() => {
+                        setFailureReason("GATEWAY_FAILED");
+                        setFailureNote("");
+                        setFailTarget({ paymentId: row.paymentId, name: row.name });
+                      }}
                       onOpenDetail={() => setDetailRow(row)}
                       onSelectProof={() => {
                         setSelectedProofId(row.paymentId);
@@ -474,6 +468,20 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
                 >
                   Tolak + catatan
                 </Button>
+                <Button
+                  disabled={isPending}
+                  onClick={() => {
+                    setFailureReason("GATEWAY_FAILED");
+                    setFailureNote("");
+                    setFailTarget({
+                      paymentId: selectedProof.paymentId,
+                      name: selectedProof.name,
+                    });
+                  }}
+                  variant="danger"
+                >
+                  Tandai gagal
+                </Button>
               </div>
             </div>
           ) : (
@@ -549,9 +557,98 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
         </Card>
       </div>
 
-      <Card className="overflow-hidden p-0" id="refund-rekonsiliasi">
+      <Card className="space-y-5" id="pembayaran-gagal">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-ink">Pembayaran gagal</h2>
+            <p className="mt-1 text-sm text-muted">
+              {data.failedPayments.count.toLocaleString("id-ID")} tagihan ·{" "}
+              {formatRupiah(data.failedPayments.amount)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+            Nominal tidak dihitung sebagai pemasukan.
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {data.failedPayments.byReason.map((item) => (
+            <div className="rounded-xl border border-line bg-bg px-4 py-3" key={item.reason}>
+              <p className="font-semibold text-ink">
+                {item.label} — {item.count.toLocaleString("id-ID")} tagihan — {formatRupiah(item.amount)}
+              </p>
+            </div>
+          ))}
+          {data.failedPayments.byReason.length === 0 && (
+            <p className="text-sm text-muted">Belum ada pembayaran gagal.</p>
+          )}
+        </div>
+
+        {data.failedPayments.payments.length > 0 ? (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Siswa / pendaftaran</TableHead>
+                <TableHead>Nominal</TableHead>
+                <TableHead>Metode</TableHead>
+                <TableHead>Alasan</TableHead>
+                <TableHead>Waktu</TableHead>
+                <TableHead>Detail</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.failedPayments.payments.map((payment) => (
+                <TableRow key={payment.id}>
+                  <TableCell>
+                    <p className="font-medium text-ink">{payment.name}</p>
+                    <p className="mt-1 text-xs text-muted">
+                      {payment.registrationNumber} · {payment.invoiceNumber}
+                    </p>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">{formatRupiah(payment.amount)}</TableCell>
+                  <TableCell>{payment.methodLabel}</TableCell>
+                  <TableCell>{payment.failedReasonLabel}</TableCell>
+                  <TableCell className="whitespace-nowrap">{formatDateTime(payment.failedAt)} WIB</TableCell>
+                  <TableCell>
+                    <Button
+                      onClick={() => setFailedDetailId(payment.id)}
+                      size="sm"
+                      variant="secondary"
+                    >
+                      Lihat
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <EmptyState description="Pembayaran yang ditandai gagal akan tercatat di sini." title="Belum ada pembayaran gagal" />
+        )}
+
+        {data.failedPayments.payments
+          .filter((payment) => payment.id === failedDetailId)
+          .map((payment) => (
+            <div className="rounded-xl border border-line bg-bg p-5" key={payment.id}>
+              <h3 className="font-semibold text-ink">
+                Detail pembayaran gagal — {payment.name}
+              </h3>
+              <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                <DetailItem label="Nomor pendaftaran" value={payment.registrationNumber} />
+                <DetailItem label="Tagihan" value={payment.invoiceNumber} />
+                <DetailItem label="Nominal" value={formatRupiah(payment.amount)} />
+                <DetailItem label="Metode" value={payment.methodLabel} />
+                <DetailItem label="Alasan" value={payment.failedReasonLabel} />
+                <DetailItem label="Catatan" value={payment.failedNote ?? "—"} />
+                <DetailItem label="Waktu" value={`${formatDateTime(payment.failedAt)} WIB`} />
+              </dl>
+            </div>
+          ))}
+      </Card>
+
+      <Card className="overflow-hidden p-0" id="rekonsiliasi">
         <div className="p-6">
-          <h2 className="text-lg font-semibold text-ink">Refund, rekonsiliasi &amp; kuitansi</h2>
+          <h2 className="text-lg font-semibold text-ink">Rekonsiliasi &amp; kuitansi</h2>
         </div>
         <Table>
           <TableHeader>
@@ -563,24 +660,6 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            <TableRow>
-              <TableCell className="font-medium text-ink">Refund</TableCell>
-              <TableCell>{data.refunds[0]?.number ?? "—"}</TableCell>
-              <TableCell className="text-muted">
-                {data.refunds[0]
-                  ? `${formatRupiah(data.refunds[0].amount)} · alasan: ${data.refunds[0].reason}`
-                  : "Belum ada refund"}
-              </TableCell>
-              <TableCell>
-                {data.refunds[0] ? (
-                  <Badge tone={refundStatusLabels[data.refunds[0].status]?.tone ?? "gray"}>
-                    {refundStatusLabels[data.refunds[0].status]?.label ?? data.refunds[0].status}
-                  </Badge>
-                ) : (
-                  <Badge tone="gray">—</Badge>
-                )}
-              </TableCell>
-            </TableRow>
             <TableRow>
               <TableCell className="font-medium text-ink">Rekonsiliasi bank</TableCell>
               <TableCell>{data.reconciliation.number}</TableCell>
@@ -611,16 +690,7 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
             </TableRow>
           </TableBody>
         </Table>
-
         <div className="flex flex-wrap gap-3 p-6">
-          <Button
-            onClick={() =>
-              document.getElementById("form-refund")?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-            variant="secondary"
-          >
-            Ajukan refund
-          </Button>
           <Button
             disabled={isPending}
             onClick={() => {
@@ -663,143 +733,10 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
           </a>
         </div>
         <p className="px-6 pb-6 text-xs leading-5 text-muted">
-          Refund memerlukan alasan, bukti, dan konfirmasi. Neto {formatRupiah(data.summary.netAmount)} setelah{" "}
-          {data.summary.refundCount.toLocaleString("id-ID")} refund selesai. Rekonsiliasi membandingkan
-          pembayaran lunas dengan ID transaksi dan refund yang tercatat.
+          Pemasukan bersih {formatRupiah(data.summary.netAmount)} hanya menghitung pembayaran lunas.
+          Rekonsiliasi membandingkan pembayaran lunas dengan ID transaksi.
         </p>
       </Card>
-
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Card id="form-refund">
-          <h2 className="text-lg font-semibold text-ink">Pengajuan refund</h2>
-          <form
-            className="mt-5 space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setConfirmRefund(true);
-            }}
-          >
-            <label className="block">
-              <span className="mb-2 block text-sm font-medium text-ink">Nomor tagihan</span>
-              <Input
-                onChange={(event) => setRefundInvoice(event.target.value)}
-                placeholder="INV/CN/2027/00131"
-                required
-                value={refundInvoice}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-2 block text-sm font-medium text-ink">Nominal refund (Rp)</span>
-              <Input
-                inputMode="numeric"
-                onChange={(event) => setRefundAmount(event.target.value)}
-                placeholder="350000"
-                required
-                value={refundAmount}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-2 block text-sm font-medium text-ink">Alasan (wajib)</span>
-              <Textarea
-                maxLength={500}
-                onChange={(event) => setRefundReason(event.target.value)}
-                placeholder="Contoh: Pembayaran ganda"
-                required
-                value={refundReason}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-2 block text-sm font-medium text-ink">
-                Referensi bukti <span className="text-muted">(opsional)</span>
-              </span>
-              <Input
-                maxLength={300}
-                onChange={(event) => setRefundEvidence(event.target.value)}
-                placeholder="Nomor berita acara atau referensi mutasi bank"
-                value={refundEvidence}
-              />
-            </label>
-            <p className="text-xs leading-5 text-muted">
-              Verifikasi penerima dan catat bukti sebelum mengonfirmasi. Pengajuan baru tidak mengubah
-              refund yang sudah selesai.
-            </p>
-            <Button disabled={isPending} type="submit">
-              Tinjau &amp; konfirmasi refund
-            </Button>
-          </form>
-        </Card>
-
-        <Card className="overflow-hidden p-0">
-          <div className="p-6">
-            <h2 className="text-lg font-semibold text-ink">Riwayat refund</h2>
-          </div>
-          {data.refunds.length > 0 ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Refund</TableHead>
-                  <TableHead>Nominal</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Aksi</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.refunds.map((refund) => {
-                  const status = refundStatusLabels[refund.status] ?? {
-                    label: refund.status,
-                    tone: "gray" as const,
-                  };
-                  const open = refund.status === "REQUESTED" || refund.status === "PROCESSING";
-                  return (
-                    <TableRow key={refund.id}>
-                      <TableCell>
-                        <p className="font-medium text-ink">{refund.number}</p>
-                        <p className="mt-1 text-xs text-muted">
-                          {refund.name} · {refund.invoiceNumber}
-                        </p>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">{formatRupiah(refund.amount)}</TableCell>
-                      <TableCell>
-                        <Badge tone={status.tone}>{status.label}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        {open ? (
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              disabled={isPending}
-                              onClick={() =>
-                                runAction(() => completeRefund({ refundId: refund.id }), "Refund selesai")
-                              }
-                              size="sm"
-                            >
-                              Tandai selesai
-                            </Button>
-                            <Button
-                              disabled={isPending}
-                              onClick={() => {
-                                setRejectRefundId(refund.id);
-                                setRejectRefundNote("");
-                              }}
-                              size="sm"
-                              variant="secondary"
-                            >
-                              Tolak
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-sm text-muted">—</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          ) : (
-            <EmptyState description="Pengajuan refund akan tercatat di sini." title="Belum ada refund" />
-          )}
-        </Card>
-      </div>
 
       <p className="text-xs leading-5 text-muted">
         Status pembayaran sama dengan yang dilihat siswa di portal. Setiap keputusan tersimpan di jejak
@@ -844,80 +781,65 @@ export function PaymentManager({ data }: { data: PaymentsPageData }) {
         )}
       </Modal>
 
-      <Modal onOpenChange={setConfirmRefund} open={confirmRefund} title="Konfirmasi pengajuan refund">
-        <div className="space-y-4 text-sm">
-          <p className="text-muted">Periksa data berikut sebelum membuat pengajuan refund.</p>
-          <dl className="space-y-3">
-            <DetailItem label="Tagihan" value={refundInvoice} />
-            <DetailItem label="Nominal" value={formatRupiah(parseRupiahInput(refundAmount))} />
-            <DetailItem label="Alasan" value={refundReason} />
-            <DetailItem label="Bukti" value={refundEvidence || "—"} />
-          </dl>
-          <div className="flex justify-end gap-3">
-            <Button onClick={() => setConfirmRefund(false)} variant="secondary">
-              Periksa lagi
-            </Button>
-            <Button
-              disabled={isPending}
-              onClick={() => {
-                setConfirmRefund(false);
-                runAction(
-                  () =>
-                    requestRefund({
-                      invoiceNumber: refundInvoice,
-                      amount: parseRupiahInput(refundAmount),
-                      reason: refundReason,
-                      evidence: refundEvidence || undefined,
-                    }),
-                  "Pengajuan refund dibuat",
-                  () => {
-                    setRefundInvoice("");
-                    setRefundAmount("");
-                    setRefundReason("");
-                    setRefundEvidence("");
-                  },
-                );
-              }}
-            >
-              Ya, ajukan refund
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
       <Modal
-        onOpenChange={(open) => !open && setRejectRefundId(null)}
-        open={rejectRefundId !== null}
-        title="Tolak pengajuan refund"
+        onOpenChange={(open) => {
+          if (!open) setFailTarget(null);
+        }}
+        open={failTarget !== null}
+        title="Tandai pembayaran gagal"
       >
         <div className="space-y-4">
+          <p className="text-sm text-muted">
+            {failTarget ? `Pembayaran ${failTarget.name}` : ""}
+          </p>
           <label className="block">
-            <span className="mb-2 block text-sm font-medium text-ink">Catatan penolakan (wajib)</span>
+            <span className="mb-2 block text-sm font-medium text-ink">Alasan kegagalan</span>
+            <Select
+              onChange={(event) =>
+                setFailureReason(event.target.value as PaymentFailureReason)
+              }
+              value={failureReason}
+            >
+              {paymentFailureReasons.map((reason) => (
+                <option key={reason} value={reason}>
+                  {paymentFailureReasonLabels[reason]}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="block">
+            <span className="mb-2 block text-sm font-medium text-ink">Catatan (wajib)</span>
             <Textarea
+              minLength={10}
               maxLength={500}
-              onChange={(event) => setRejectRefundNote(event.target.value)}
+              onChange={(event) => setFailureNote(event.target.value)}
               placeholder="Minimal 10 karakter"
-              value={rejectRefundNote}
+              value={failureNote}
             />
           </label>
           <div className="flex justify-end gap-3">
-            <Button onClick={() => setRejectRefundId(null)} variant="secondary">
+            <Button onClick={() => setFailTarget(null)} variant="secondary">
               Batal
             </Button>
             <Button
-              disabled={isPending}
+              disabled={isPending || failureNote.trim().length < 10}
               onClick={() => {
-                const refundId = rejectRefundId;
-                if (!refundId) return;
+                const target = failTarget;
+                if (!target) return;
                 runAction(
-                  () => rejectRefund({ refundId, note: rejectRefundNote }),
-                  "Refund ditolak",
-                  () => setRejectRefundId(null),
+                  () =>
+                    markPaymentFailed({
+                      paymentId: target.paymentId,
+                      reason: failureReason,
+                      note: failureNote,
+                    }),
+                  "Pembayaran ditandai gagal",
+                  () => setFailTarget(null),
                 );
               }}
               variant="danger"
             >
-              Tolak refund
+              Tandai gagal
             </Button>
           </div>
         </div>
@@ -932,22 +854,29 @@ function RowAction({
   onOpenDetail,
   onSelectProof,
   onIssueReceipt,
+  onMarkFailed,
 }: {
   row: TransactionRow;
   isPending: boolean;
   onOpenDetail: () => void;
   onSelectProof: () => void;
   onIssueReceipt: () => void;
+  onMarkFailed: () => void;
 }) {
   const linkClass = "text-sm font-medium text-green hover:underline";
   if (row.status === "AWAITING") {
     return (
-      <button className={linkClass} onClick={onSelectProof} type="button">
-        Periksa →
-      </button>
+      <div className="flex flex-col items-start gap-1">
+        <button className={linkClass} onClick={onSelectProof} type="button">
+          Periksa →
+        </button>
+        <button className={linkClass} disabled={isPending} onClick={onMarkFailed} type="button">
+          Tandai gagal
+        </button>
+      </div>
     );
   }
-  if (row.status === "PAID" || row.status === "PARTIALLY_REFUNDED" || row.status === "REFUNDED") {
+  if (row.status === "PAID") {
     if (row.receiptId) {
       return (
         <a className={linkClass} href={`/api/admin/payments/receipts/${encodeURIComponent(row.receiptId)}`}>
@@ -962,9 +891,16 @@ function RowAction({
     );
   }
   return (
-    <button className={linkClass} onClick={onOpenDetail} type="button">
-      Lihat →
-    </button>
+    <div className="flex flex-col items-start gap-1">
+      <button className={linkClass} onClick={onOpenDetail} type="button">
+        Lihat →
+      </button>
+      {row.status !== "FAILED" && (
+        <button className={linkClass} disabled={isPending} onClick={onMarkFailed} type="button">
+          Tandai gagal
+        </button>
+      )}
+    </div>
   );
 }
 

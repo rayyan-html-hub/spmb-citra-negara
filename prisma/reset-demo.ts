@@ -54,9 +54,6 @@ async function resetDemoData() {
     prisma.questionBank.deleteMany({
       where: { id: { startsWith: "seed-question-bank-" } },
     }),
-    prisma.refund.deleteMany({
-      where: { id: { startsWith: "seed-refund-" } },
-    }),
     prisma.receipt.deleteMany({
       where: { id: { startsWith: "seed-receipt-" } },
     }),

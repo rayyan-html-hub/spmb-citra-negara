@@ -1,6 +1,7 @@
 import { year } from "@/config/site";
 import { prisma } from "@/server/db";
 import { listMajors } from "@/server/services/majors";
+import { PROOF_REFERENCE_PREFIX } from "@/server/services/payment-rules";
 
 const wibDate = (day: number) =>
   new Date(`${year}-01-${String(day).padStart(2, "0")}T00:00:00+07:00`);
@@ -66,7 +67,8 @@ export async function getAdminDashboardData() {
     }),
     prisma.payment.count({
       where: {
-        failureMessage: { not: null },
+        status: "PENDING",
+        providerReference: { startsWith: PROOF_REFERENCE_PREFIX },
         invoice: { registration: waveRegistration },
       },
     }),

@@ -2,23 +2,25 @@ import type { Prisma } from "@/generated/prisma/client";
 import { createReconciliationNumber } from "@/config/site";
 import { prisma } from "@/server/db";
 import {
+  PaymentRuleError,
   PROOF_REFERENCE_PREFIX,
   activePaymentMethods,
   calculateFeeTotal,
   defaultFees,
   deriveTransactionStatus,
   feeSettingKeys,
+  formatRupiah,
   isAwaitingProof,
+  paymentFailureReasonLabels,
   paymentMethodLabel,
   reconcilePayments,
   type ActivePaymentMethod,
+  type PaymentFailureReason,
   type TransactionFilters,
   type TransactionStatusKey,
 } from "@/server/services/payment-rules";
 
 export const TRANSACTION_PAGE_SIZE = 10;
-
-const PAID_PAYMENT_STATUSES = ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] as const;
 
 export type TransactionRow = {
   paymentId: string;
@@ -33,7 +35,9 @@ export type TransactionRow = {
   providerReference: string | null;
   dueAt: Date | null;
   paidAt: Date | null;
-  refundedAmount: number;
+  failedReason: PaymentFailureReason | null;
+  failedNote: string | null;
+  failedAt: Date | null;
   receiptId: string | null;
   receiptNumber: string | null;
 };
@@ -50,16 +54,110 @@ export type AwaitingProof = {
   fileSizeLabel: string | null;
 };
 
+export async function failPayment(input: {
+  actorId: string;
+  paymentId: string;
+  reason: PaymentFailureReason;
+  note: string;
+  requireAwaitingProof?: boolean;
+}) {
+  await prisma.$transaction(
+    async (transaction) => {
+      const payment = await transaction.payment.findUnique({
+        where: { id: input.paymentId },
+        include: {
+          invoice: {
+            select: {
+              invoiceNumber: true,
+              registration: {
+                select: {
+                  registrationNumber: true,
+                  applicant: { select: { userId: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!payment) throw new PaymentRuleError("Pembayaran tidak ditemukan.");
+      if (
+        input.requireAwaitingProof &&
+        !isAwaitingProof(payment)
+      ) {
+        throw new PaymentRuleError(
+          "Pembayaran ini tidak lagi menunggu verifikasi bukti.",
+        );
+      }
+      if (payment.status === "PAID") {
+        throw new PaymentRuleError(
+          "Pembayaran lunas tidak dapat ditandai gagal.",
+        );
+      }
+      if (payment.status === "FAILED") {
+        throw new PaymentRuleError("Pembayaran ini sudah berstatus gagal.");
+      }
+
+      const now = new Date();
+      const updated = await transaction.payment.updateMany({
+        where: { id: payment.id, status: payment.status },
+        data: {
+          status: "FAILED",
+          failedReason: input.reason,
+          failedNote: input.note,
+          failedAt: now,
+          failureMessage: input.note,
+          providerReference: null,
+        },
+      });
+      if (updated.count !== 1) {
+        throw new PaymentRuleError(
+          "Pembayaran telah berubah. Muat ulang halaman sebelum mencoba lagi.",
+        );
+      }
+
+      await transaction.auditLog.create({
+        data: {
+          actorId: input.actorId,
+          action: "PAYMENT_FAILED",
+          entity: "Payment",
+          entityId: payment.id,
+          changes: {
+            reason: input.reason,
+            invoiceNumber: payment.invoice.invoiceNumber,
+            registrationNumber: payment.invoice.registration.registrationNumber,
+            amount: payment.amount,
+            note: input.note,
+          },
+        },
+      });
+      await transaction.notification.create({
+        data: {
+          userId: payment.invoice.registration.applicant.userId,
+          type: "PAYMENT",
+          title:
+            input.reason === "PROOF_REJECTED"
+              ? "Bukti pembayaran ditolak"
+              : "Pembayaran gagal",
+          message: `Pembayaran ${formatRupiah(payment.amount)} untuk tagihan ${payment.invoice.invoiceNumber} gagal karena ${paymentFailureReasonLabels[input.reason]}. ${input.note} Silakan buat pembayaran baru untuk tagihan ini.`,
+          href: "/siswa/pembayaran",
+          metadata: {
+            invoiceNumber: payment.invoice.invoiceNumber,
+            status: "FAILED",
+            reason: input.reason,
+          },
+        },
+      });
+    },
+    { isolationLevel: "Serializable" },
+  );
+}
+
 const transactionInclude = {
   invoice: {
     select: {
       invoiceNumber: true,
       status: true,
       dueAt: true,
-      refunds: {
-        where: { status: "SUCCEEDED" as const },
-        select: { amount: true },
-      },
       receipts: {
         orderBy: { issuedAt: "desc" as const },
         take: 1,
@@ -81,10 +179,6 @@ type PaymentWithInvoice = Prisma.PaymentGetPayload<{
 }>;
 
 function toTransactionRow(payment: PaymentWithInvoice): TransactionRow {
-  const refundedAmount = payment.invoice.refunds.reduce(
-    (total, refund) => total + refund.amount,
-    0,
-  );
   const receipt = payment.invoice.receipts[0] ?? null;
   return {
     paymentId: payment.id,
@@ -99,13 +193,14 @@ function toTransactionRow(payment: PaymentWithInvoice): TransactionRow {
       invoiceStatus: payment.invoice.status,
       paymentStatus: payment.status,
       providerReference: payment.providerReference,
-      amount: payment.amount,
-      refundedAmount,
+      failedReason: payment.failedReason,
     }),
     providerReference: payment.providerReference,
     dueAt: payment.invoice.dueAt,
     paidAt: payment.paidAt,
-    refundedAmount,
+    failedReason: payment.failedReason,
+    failedNote: payment.failedNote,
+    failedAt: payment.failedAt,
     receiptId: receipt?.id ?? null,
     receiptNumber: receipt?.receiptNumber ?? null,
   };
@@ -173,10 +268,9 @@ function buildTransactionWhere(
       break;
     case "PAID":
       and.push({ status: "PAID" });
-      and.push({ invoice: { refunds: { none: { status: "SUCCEEDED" } } } });
       break;
-    case "REFUNDED":
-      and.push({ invoice: { refunds: { some: { status: "SUCCEEDED" } } } });
+    case "FAILED":
+      and.push({ status: "FAILED" });
       break;
     default:
       break;
@@ -265,14 +359,14 @@ export async function getAwaitingProofs(limit = 20): Promise<AwaitingProof[]> {
 }
 
 export async function getPaymentSummary() {
-  const [gross, refunds, awaiting] = await Promise.all([
+  const [gross, failed, awaiting] = await Promise.all([
     prisma.payment.aggregate({
-      where: { status: { in: [...PAID_PAYMENT_STATUSES] } },
+      where: { status: "PAID" },
       _sum: { amount: true },
       _count: { _all: true },
     }),
-    prisma.refund.aggregate({
-      where: { status: "SUCCEEDED" },
+    prisma.payment.aggregate({
+      where: { status: "FAILED" },
       _sum: { amount: true },
       _count: { _all: true },
     }),
@@ -283,13 +377,12 @@ export async function getPaymentSummary() {
     }),
   ]);
   const grossAmount = gross._sum.amount ?? 0;
-  const refundedAmount = refunds._sum.amount ?? 0;
   return {
     paidCount: gross._count._all,
     grossAmount,
-    refundCount: refunds._count._all,
-    refundedAmount,
-    netAmount: grossAmount - refundedAmount,
+    failedCount: failed._count._all,
+    failedAmount: failed._sum.amount ?? 0,
+    netAmount: grossAmount,
     awaitingCount: awaiting._count._all,
     awaitingAmount: awaiting._sum.amount ?? 0,
   };
@@ -336,39 +429,72 @@ export async function getFeeSettings() {
   };
 }
 
-export async function getRefundsOverview() {
-  const refunds = await prisma.refund.findMany({
-    orderBy: [{ requestedAt: "desc" }],
-    take: 10,
-    select: {
-      id: true,
-      providerId: true,
-      status: true,
-      amount: true,
-      reason: true,
-      requestedAt: true,
-      processedAt: true,
-      invoice: {
-        select: {
-          invoiceNumber: true,
-          registration: {
-            select: { applicant: { select: { fullName: true } } },
+export async function getFailedPaymentsOverview() {
+  const [summary, payments] = await Promise.all([
+    prisma.payment.aggregate({
+      where: { status: "FAILED" },
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+    prisma.payment.findMany({
+      where: { status: "FAILED" },
+      orderBy: [{ failedAt: "desc" }, { updatedAt: "desc" }],
+      select: {
+        id: true,
+        amount: true,
+        method: true,
+        provider: true,
+        failedReason: true,
+        failedNote: true,
+        failedAt: true,
+        updatedAt: true,
+        invoice: {
+          select: {
+            invoiceNumber: true,
+            registration: {
+              select: {
+                registrationNumber: true,
+                applicant: { select: { fullName: true } },
+              },
+            },
           },
         },
       },
-    },
-  });
-  return refunds.map((refund) => ({
-    id: refund.id,
-    number: refund.providerId ?? "—",
-    status: refund.status,
-    amount: refund.amount,
-    reason: refund.reason,
-    requestedAt: refund.requestedAt,
-    processedAt: refund.processedAt,
-    invoiceNumber: refund.invoice.invoiceNumber,
-    name: refund.invoice.registration.applicant.fullName,
-  }));
+    }),
+  ]);
+  const byReasonMap = new Map<
+    PaymentFailureReason,
+    { count: number; amount: number }
+  >();
+  for (const payment of payments) {
+    const reason = payment.failedReason ?? "GATEWAY_FAILED";
+    const current = byReasonMap.get(reason) ?? { count: 0, amount: 0 };
+    current.count += 1;
+    current.amount += payment.amount;
+    byReasonMap.set(reason, current);
+  }
+  return {
+    count: summary._count._all,
+    amount: summary._sum.amount ?? 0,
+    byReason: [...byReasonMap].map(([reason, values]) => ({
+      reason,
+      label: paymentFailureReasonLabels[reason],
+      ...values,
+    })),
+    payments: payments.map((payment) => ({
+      id: payment.id,
+      invoiceNumber: payment.invoice.invoiceNumber,
+      registrationNumber: payment.invoice.registration.registrationNumber,
+      name: payment.invoice.registration.applicant.fullName,
+      amount: payment.amount,
+      methodLabel: paymentMethodLabel(payment.method, payment.provider),
+      failedReason: payment.failedReason ?? "GATEWAY_FAILED",
+      failedReasonLabel:
+        paymentFailureReasonLabels[payment.failedReason ?? "GATEWAY_FAILED"],
+      failedNote: payment.failedNote,
+      failedAt: payment.failedAt ?? payment.updatedAt,
+    })),
+  };
 }
 
 export async function getLatestReceipt() {
@@ -398,24 +524,20 @@ export async function getLatestReceipt() {
 
 export async function getReconciliation() {
   const payments = await prisma.payment.findMany({
-    where: { status: { in: [...PAID_PAYMENT_STATUSES] } },
+    where: { status: { in: ["PAID", "FAILED"] } },
     select: {
+      status: true,
       amount: true,
       providerTransactionId: true,
-      refunds: {
-        where: { status: "SUCCEEDED" },
-        select: { amount: true },
-      },
+      failedReason: true,
     },
   });
   const result = reconcilePayments(
     payments.map((payment) => ({
+      status: payment.status === "PAID" ? "PAID" : "FAILED",
       amount: payment.amount,
       hasTransactionId: Boolean(payment.providerTransactionId),
-      refundedAmount: payment.refunds.reduce(
-        (total, refund) => total + refund.amount,
-        0,
-      ),
+      failedReason: payment.failedReason,
     })),
   );
   return {
@@ -425,12 +547,12 @@ export async function getReconciliation() {
 }
 
 export async function getPaymentsPageData() {
-  const [summary, fees, awaitingProofs, refunds, latestReceipt, reconciliation, transactions] =
+  const [summary, fees, awaitingProofs, failedPayments, latestReceipt, reconciliation, transactions] =
     await Promise.all([
       getPaymentSummary(),
       getFeeSettings(),
       getAwaitingProofs(),
-      getRefundsOverview(),
+      getFailedPaymentsOverview(),
       getLatestReceipt(),
       getReconciliation(),
       listTransactions({ search: "", status: "ALL", method: "ALL", page: 1 }),
@@ -439,7 +561,7 @@ export async function getPaymentsPageData() {
     summary,
     fees,
     awaitingProofs,
-    refunds,
+    failedPayments,
     latestReceipt,
     reconciliation,
     transactions,

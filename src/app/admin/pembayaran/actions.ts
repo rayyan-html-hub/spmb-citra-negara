@@ -7,22 +7,18 @@ import { requireRole } from "@/server/auth/access";
 import { prisma } from "@/server/db";
 import {
   PaymentRuleError,
-  assertRefundAmount,
   feeSettingKeys,
   feeSettingsSchema,
   formatRupiah,
   isAwaitingProof,
-  nextRefundNumber,
+  markPaymentFailedSchema,
   paymentIdSchema,
   receiptNumberForRegistration,
-  refundIdSchema,
-  refundRequestSchema,
   rejectProofSchema,
-  rejectRefundSchema,
-  summarizeRefundState,
   transactionFilterSchema,
 } from "@/server/services/payment-rules";
 import {
+  failPayment,
   getReconciliation,
   listTransactions,
 } from "@/server/services/payments";
@@ -142,6 +138,9 @@ export async function validatePaymentProof(
               payment.providerTransactionId ?? `manual-${payment.id}`,
             failureMessage: null,
             expiresAt: null,
+            failedReason: null,
+            failedNote: null,
+            failedAt: null,
           },
         });
         if (updated.count !== 1) {
@@ -219,62 +218,13 @@ export async function rejectPaymentProof(
   }
 
   try {
-    await prisma.$transaction(
-      async (transaction) => {
-        const payment = await transaction.payment.findUnique({
-          where: { id: parsed.data.paymentId },
-          ...paymentForReview,
-        });
-        if (!payment) throw new PaymentActionError("Pembayaran tidak ditemukan.");
-        if (!isAwaitingProof(payment)) {
-          throw new PaymentActionError(
-            "Pembayaran ini tidak lagi menunggu verifikasi bukti.",
-          );
-        }
-
-        const updated = await transaction.payment.updateMany({
-          where: { id: payment.id, status: "PENDING" },
-          data: {
-            providerReference: null,
-            failureMessage: `Bukti ditolak: ${parsed.data.note}`,
-          },
-        });
-        if (updated.count !== 1) {
-          throw new PaymentActionError(
-            "Pembayaran telah berubah. Muat ulang halaman sebelum mencoba lagi.",
-          );
-        }
-        await transaction.auditLog.create({
-          data: {
-            actorId: access.user.id,
-            action: "REJECT",
-            entity: "Payment",
-            entityId: payment.id,
-            changes: {
-              decision: "REJECTED",
-              invoiceNumber: payment.invoice.invoiceNumber,
-              registrationNumber: payment.invoice.registration.registrationNumber,
-              previousReference: payment.providerReference,
-              note: parsed.data.note,
-            },
-          },
-        });
-        await transaction.notification.create({
-          data: {
-            userId: payment.invoice.registration.applicant.userId,
-            type: "PAYMENT",
-            title: "Bukti pembayaran ditolak",
-            message: `${parsed.data.note} Silakan unggah ulang bukti pembayaran.`,
-            href: "/siswa/pembayaran",
-            metadata: {
-              invoiceNumber: payment.invoice.invoiceNumber,
-              status: "PROOF_REJECTED",
-            },
-          },
-        });
-      },
-      { isolationLevel: "Serializable" },
-    );
+    await failPayment({
+      actorId: access.user.id,
+      paymentId: parsed.data.paymentId,
+      reason: "PROOF_REJECTED",
+      note: parsed.data.note,
+      requireAwaitingProof: true,
+    });
     revalidatePaymentViews();
     return {
       success: true,
@@ -300,10 +250,7 @@ export async function issueReceipt(input: unknown): Promise<PaymentActionResult>
           ...paymentForReview,
         });
         if (!payment) throw new PaymentActionError("Pembayaran tidak ditemukan.");
-        if (
-          payment.status !== "PAID" &&
-          payment.status !== "PARTIALLY_REFUNDED"
-        ) {
+        if (payment.status !== "PAID") {
           throw new PaymentActionError(
             "Kuitansi hanya dapat diterbitkan untuk pembayaran lunas.",
           );
@@ -424,259 +371,27 @@ export async function saveFeeSettings(
   }
 }
 
-export async function requestRefund(
+export async function markPaymentFailed(
   input: unknown,
 ): Promise<PaymentActionResult> {
   const access = await requireRole("ADMIN");
-  const parsed = refundRequestSchema.safeParse(input);
+  const parsed = markPaymentFailedSchema.safeParse(input);
   if (!parsed.success) {
     return {
       success: false,
-      message: zodMessage(parsed.error, "Data refund tidak valid."),
+      message: zodMessage(parsed.error, "Data pembayaran gagal tidak valid."),
     };
   }
 
   try {
-    const refundNumber = await prisma.$transaction(
-      async (transaction) => {
-        const invoice = await transaction.invoice.findUnique({
-          where: { invoiceNumber: parsed.data.invoiceNumber },
-          select: {
-            id: true,
-            invoiceNumber: true,
-            payments: {
-              where: { status: { in: ["PAID", "PARTIALLY_REFUNDED"] } },
-              orderBy: { paidAt: "desc" },
-              select: { id: true, amount: true },
-            },
-            refunds: {
-              where: { status: { in: ["REQUESTED", "PROCESSING", "SUCCEEDED"] } },
-              select: { amount: true },
-            },
-          },
-        });
-        if (!invoice) throw new PaymentActionError("Nomor tagihan tidak ditemukan.");
-        const payment = invoice.payments[0];
-        if (!payment) {
-          throw new PaymentActionError(
-            "Tagihan ini belum lunas, jadi tidak bisa direfund.",
-          );
-        }
-        assertRefundAmount({
-          paidAmount: invoice.payments.reduce(
-            (total, item) => total + item.amount,
-            0,
-          ),
-          committedRefunds: invoice.refunds.reduce(
-            (total, item) => total + item.amount,
-            0,
-          ),
-          requestedAmount: parsed.data.amount,
-        });
-
-        const existingNumbers = await transaction.refund.findMany({
-          where: { providerId: { startsWith: "RF-" } },
-          select: { providerId: true },
-        });
-        const refundNumber = nextRefundNumber(
-          existingNumbers.map((item) => item.providerId),
-        );
-        const refund = await transaction.refund.create({
-          data: {
-            invoiceId: invoice.id,
-            paymentId: payment.id,
-            status: "REQUESTED",
-            amount: parsed.data.amount,
-            reason: parsed.data.reason,
-            providerId: refundNumber,
-          },
-          select: { id: true },
-        });
-        await transaction.auditLog.create({
-          data: {
-            actorId: access.user.id,
-            action: "REFUND",
-            entity: "Refund",
-            entityId: refund.id,
-            changes: {
-              step: "REQUESTED",
-              refundNumber,
-              invoiceNumber: invoice.invoiceNumber,
-              amount: parsed.data.amount,
-              reason: parsed.data.reason,
-              evidence: parsed.data.evidence ?? null,
-            },
-          },
-        });
-        return refundNumber;
-      },
-      { isolationLevel: "Serializable" },
-    );
+    await failPayment({
+      actorId: access.user.id,
+      paymentId: parsed.data.paymentId,
+      reason: parsed.data.reason,
+      note: parsed.data.note,
+    });
     revalidatePaymentViews();
-    return {
-      success: true,
-      message: `Pengajuan refund ${refundNumber} dibuat. Tandai selesai setelah dana dikembalikan.`,
-    };
-  } catch (error) {
-    return failure(error);
-  }
-}
-
-export async function completeRefund(
-  input: unknown,
-): Promise<PaymentActionResult> {
-  const access = await requireRole("ADMIN");
-  const parsed = refundIdSchema.safeParse(input);
-  if (!parsed.success) {
-    return { success: false, message: "Data refund tidak valid." };
-  }
-
-  try {
-    await prisma.$transaction(
-      async (transaction) => {
-        const refund = await transaction.refund.findUnique({
-          where: { id: parsed.data.refundId },
-          select: {
-            id: true,
-            status: true,
-            amount: true,
-            providerId: true,
-            invoiceId: true,
-            paymentId: true,
-            invoice: {
-              select: {
-                invoiceNumber: true,
-                registration: {
-                  select: { applicant: { select: { userId: true } } },
-                },
-                payments: {
-                  where: { status: { in: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] } },
-                  select: { id: true, amount: true },
-                },
-              },
-            },
-          },
-        });
-        if (!refund) throw new PaymentActionError("Refund tidak ditemukan.");
-        if (refund.status !== "REQUESTED" && refund.status !== "PROCESSING") {
-          throw new PaymentActionError("Refund ini sudah diproses.");
-        }
-
-        const updated = await transaction.refund.updateMany({
-          where: { id: refund.id, status: { in: ["REQUESTED", "PROCESSING"] } },
-          data: { status: "SUCCEEDED", processedAt: new Date() },
-        });
-        if (updated.count !== 1) {
-          throw new PaymentActionError(
-            "Refund telah berubah. Muat ulang halaman sebelum mencoba lagi.",
-          );
-        }
-
-        const succeeded = await transaction.refund.aggregate({
-          where: { invoiceId: refund.invoiceId, status: "SUCCEEDED" },
-          _sum: { amount: true },
-        });
-        const paidAmount = refund.invoice.payments.reduce(
-          (total, item) => total + item.amount,
-          0,
-        );
-        const state = summarizeRefundState({
-          paidAmount,
-          succeededRefunds: succeeded._sum.amount ?? 0,
-        });
-        if (state !== "PAID") {
-          await transaction.invoice.update({
-            where: { id: refund.invoiceId },
-            data: { status: state },
-          });
-          if (refund.paymentId) {
-            await transaction.payment.update({
-              where: { id: refund.paymentId },
-              data: { status: state },
-            });
-          }
-        }
-        await transaction.auditLog.create({
-          data: {
-            actorId: access.user.id,
-            action: "REFUND",
-            entity: "Refund",
-            entityId: refund.id,
-            changes: {
-              step: "COMPLETED",
-              refundNumber: refund.providerId,
-              invoiceNumber: refund.invoice.invoiceNumber,
-              amount: refund.amount,
-            },
-          },
-        });
-        await transaction.notification.create({
-          data: {
-            userId: refund.invoice.registration.applicant.userId,
-            type: "PAYMENT",
-            title: "Refund selesai",
-            message: `Refund ${formatRupiah(refund.amount)} untuk tagihan ${refund.invoice.invoiceNumber} telah diproses.`,
-            href: "/siswa/pembayaran",
-            metadata: {
-              refundNumber: refund.providerId,
-              status: "REFUND_COMPLETED",
-            },
-          },
-        });
-      },
-      { isolationLevel: "Serializable" },
-    );
-    revalidatePaymentViews();
-    return { success: true, message: "Refund ditandai selesai." };
-  } catch (error) {
-    return failure(error);
-  }
-}
-
-export async function rejectRefund(input: unknown): Promise<PaymentActionResult> {
-  const access = await requireRole("ADMIN");
-  const parsed = rejectRefundSchema.safeParse(input);
-  if (!parsed.success) {
-    return {
-      success: false,
-      message: zodMessage(parsed.error, "Catatan penolakan tidak valid."),
-    };
-  }
-
-  try {
-    await prisma.$transaction(
-      async (transaction) => {
-        const refund = await transaction.refund.findUnique({
-          where: { id: parsed.data.refundId },
-          select: { id: true, status: true, providerId: true, amount: true },
-        });
-        if (!refund) throw new PaymentActionError("Refund tidak ditemukan.");
-        const updated = await transaction.refund.updateMany({
-          where: { id: refund.id, status: { in: ["REQUESTED", "PROCESSING"] } },
-          data: { status: "REJECTED", processedAt: new Date() },
-        });
-        if (updated.count !== 1) {
-          throw new PaymentActionError("Refund ini sudah diproses.");
-        }
-        await transaction.auditLog.create({
-          data: {
-            actorId: access.user.id,
-            action: "REFUND",
-            entity: "Refund",
-            entityId: refund.id,
-            changes: {
-              step: "REJECTED",
-              refundNumber: refund.providerId,
-              amount: refund.amount,
-              note: parsed.data.note,
-            },
-          },
-        });
-      },
-      { isolationLevel: "Serializable" },
-    );
-    revalidatePaymentViews();
-    return { success: true, message: "Pengajuan refund ditolak." };
+    return { success: true, message: "Pembayaran ditandai gagal dan siswa diberi notifikasi." };
   } catch (error) {
     return failure(error);
   }

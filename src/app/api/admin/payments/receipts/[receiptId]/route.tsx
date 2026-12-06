@@ -177,7 +177,7 @@ export async function GET(
             },
           },
           payments: {
-            where: { status: { in: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] } },
+            where: { status: "PAID" },
             orderBy: { paidAt: "desc" },
             take: 1,
             select: { method: true, provider: true },

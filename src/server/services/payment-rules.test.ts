@@ -1,19 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   PaymentRuleError,
-  assertRefundAmount,
   calculateFeeTotal,
   deriveTransactionStatus,
   feeSettingsSchema,
   formatCompactRupiah,
   formatRupiah,
   isAwaitingProof,
-  nextRefundNumber,
+  markPaymentFailedSchema,
   receiptNumberForRegistration,
   reconcilePayments,
-  refundRequestSchema,
   rejectProofSchema,
-  summarizeRefundState,
+  transactionFilterSchema,
+  transactionStatusTone,
 } from "./payment-rules";
 
 describe("isAwaitingProof", () => {
@@ -26,26 +25,52 @@ describe("isAwaitingProof", () => {
 });
 
 describe("deriveTransactionStatus", () => {
-  const base = { amount: 350_000, refundedAmount: 0, providerReference: null };
+  const base = { providerReference: null, invoiceStatus: "UNPAID" };
 
-  it("membedakan belum dibayar, perlu verifikasi, lunas, dan refund", () => {
-    expect(deriveTransactionStatus({ ...base, invoiceStatus: "UNPAID", paymentStatus: "PENDING" })).toBe("UNPAID");
+  it("membedakan belum dibayar, perlu verifikasi, lunas, dan gagal", () => {
+    expect(deriveTransactionStatus({ ...base, paymentStatus: "PENDING" })).toBe("UNPAID");
     expect(
       deriveTransactionStatus({
         ...base,
-        invoiceStatus: "UNPAID",
         paymentStatus: "PENDING",
         providerReference: "TRF-20270116-0129",
       }),
     ).toBe("AWAITING");
     expect(deriveTransactionStatus({ ...base, invoiceStatus: "PAID", paymentStatus: "PAID" })).toBe("PAID");
     expect(
-      deriveTransactionStatus({ ...base, invoiceStatus: "PAID", paymentStatus: "PAID", refundedAmount: 350_000 }),
-    ).toBe("REFUNDED");
+      deriveTransactionStatus({
+        ...base,
+        paymentStatus: "FAILED",
+        failedReason: "PROOF_REJECTED",
+      }),
+    ).toBe("FAILED");
     expect(
-      deriveTransactionStatus({ ...base, invoiceStatus: "PAID", paymentStatus: "PAID", refundedAmount: 100_000 }),
-    ).toBe("PARTIALLY_REFUNDED");
-    expect(deriveTransactionStatus({ ...base, invoiceStatus: "UNPAID", paymentStatus: "EXPIRED" })).toBe("EXPIRED");
+      deriveTransactionStatus({
+        ...base,
+        paymentStatus: "PAID",
+        failedReason: "AMOUNT_MISMATCH",
+      }),
+    ).toBe("FAILED");
+    expect(
+      deriveTransactionStatus({
+        ...base,
+        paymentStatus: "FAILED",
+        failedReason: "GATEWAY_FAILED",
+      }),
+    ).toBe("FAILED");
+    expect(deriveTransactionStatus({ ...base, paymentStatus: "EXPIRED" })).toBe("EXPIRED");
+    expect(transactionStatusTone("FAILED")).toBe("red");
+  });
+
+  it("menerima filter status pembayaran gagal", () => {
+    expect(
+      transactionFilterSchema.safeParse({
+        search: "",
+        status: "FAILED",
+        method: "ALL",
+        page: 1,
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -64,37 +89,19 @@ describe("biaya", () => {
   });
 });
 
-describe("refund", () => {
-  it("menolak nominal melebihi sisa yang bisa direfund", () => {
-    expect(() =>
-      assertRefundAmount({ paidAmount: 350_000, committedRefunds: 0, requestedAmount: 350_000 }),
-    ).not.toThrow();
-    expect(() =>
-      assertRefundAmount({ paidAmount: 350_000, committedRefunds: 350_000, requestedAmount: 1 }),
-    ).toThrow(PaymentRuleError);
-    expect(() =>
-      assertRefundAmount({ paidAmount: 350_000, committedRefunds: 100_000, requestedAmount: 300_000 }),
-    ).toThrow(PaymentRuleError);
-  });
+describe("validasi pembayaran gagal", () => {
+  const valid = {
+    paymentId: "payment-1",
+    reason: "PROOF_REJECTED",
+    note: "Nominal pada bukti tidak sesuai tagihan.",
+  };
 
-  it("menentukan status setelah refund selesai", () => {
-    expect(summarizeRefundState({ paidAmount: 350_000, succeededRefunds: 0 })).toBe("PAID");
-    expect(summarizeRefundState({ paidAmount: 350_000, succeededRefunds: 100_000 })).toBe("PARTIALLY_REFUNDED");
-    expect(summarizeRefundState({ paidAmount: 350_000, succeededRefunds: 350_000 })).toBe("REFUNDED");
-  });
-
-  it("mewajibkan alasan minimal 10 karakter dan nominal positif", () => {
-    const valid = { invoiceNumber: "INV/CN/2027/00131", amount: 350_000, reason: "Pembayaran ganda" };
-    expect(refundRequestSchema.safeParse(valid).success).toBe(true);
-    expect(refundRequestSchema.safeParse({ ...valid, reason: "ganda" }).success).toBe(false);
-    expect(refundRequestSchema.safeParse({ ...valid, amount: 0 }).success).toBe(false);
+  it("mewajibkan alasan yang dikenal dan catatan 10 sampai 500 karakter", () => {
+    expect(markPaymentFailedSchema.safeParse(valid).success).toBe(true);
+    expect(markPaymentFailedSchema.safeParse({ ...valid, reason: "OTHER" }).success).toBe(false);
+    expect(markPaymentFailedSchema.safeParse({ ...valid, note: "pendek" }).success).toBe(false);
+    expect(markPaymentFailedSchema.safeParse({ ...valid, note: "x".repeat(501) }).success).toBe(false);
     expect(rejectProofSchema.safeParse({ paymentId: "p1", note: "pendek" }).success).toBe(false);
-  });
-
-  it("membuat nomor refund berikutnya", () => {
-    expect(nextRefundNumber([])).toBe("RF-2027-001");
-    expect(nextRefundNumber(["RF-2027-001", null, "midtrans-xyz"])).toBe("RF-2027-002");
-    expect(nextRefundNumber(["RF-2027-009", "RF-2027-003"])).toBe("RF-2027-010");
   });
 });
 
@@ -104,15 +111,25 @@ describe("kuitansi dan rekonsiliasi", () => {
     expect(() => receiptNumberForRegistration("tanpa-angka")).toThrow(PaymentRuleError);
   });
 
-  it("menandai pembayaran direfund atau tanpa ID transaksi sebagai selisih", () => {
+  it("mencocokkan pembayaran lunas dengan ID dan menandai pembayaran tanpa ID atau beda nominal", () => {
     const result = reconcilePayments([
-      { amount: 350_000, hasTransactionId: true, refundedAmount: 0 },
-      { amount: 350_000, hasTransactionId: true, refundedAmount: 0 },
-      { amount: 350_000, hasTransactionId: true, refundedAmount: 350_000 },
+      { status: "PAID", amount: 350_000, hasTransactionId: true, failedReason: null },
+      { status: "PAID", amount: 250_000, hasTransactionId: false, failedReason: null },
+      { status: "PAID", amount: 100_000, hasTransactionId: true, failedReason: "AMOUNT_MISMATCH" },
+      { status: "FAILED", amount: 100_000, hasTransactionId: false, failedReason: "AMOUNT_MISMATCH" },
+      { status: "FAILED", amount: 100_000, hasTransactionId: false, failedReason: "PROOF_REJECTED" },
     ]);
-    expect(result).toMatchObject({ matchedCount: 2, mismatchCount: 1, mismatchAmount: 350_000, status: "NEEDS_REVIEW" });
-    expect(reconcilePayments([{ amount: 1, hasTransactionId: true, refundedAmount: 0 }]).status).toBe("MATCHED");
-    expect(reconcilePayments([{ amount: 5, hasTransactionId: false, refundedAmount: 0 }]).mismatchAmount).toBe(5);
+    expect(result).toMatchObject({
+      matchedCount: 1,
+      mismatchCount: 3,
+      mismatchAmount: 450_000,
+      status: "NEEDS_REVIEW",
+    });
+    expect(
+      reconcilePayments([
+        { status: "PAID", amount: 1, hasTransactionId: true, failedReason: null },
+      ]).status,
+    ).toBe("MATCHED");
   });
 });
 
