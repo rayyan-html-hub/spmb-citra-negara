@@ -1,5 +1,6 @@
 import { del, put } from "@vercel/blob";
 import { randomUUID } from "node:crypto";
+import { revalidateTag } from "next/cache";
 import { Resend } from "resend";
 import type {
   Announcement,
@@ -7,6 +8,7 @@ import type {
   Prisma,
 } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
+import { LANDING_CACHE_TAG } from "@/server/services/landing";
 import {
   announcementStatuses,
   AnnouncementRuleError,
@@ -614,6 +616,7 @@ export async function publishAnnouncement(id: string, actorId: string | null) {
       sent: notifications.length,
     };
   });
+  revalidateTag(LANDING_CACHE_TAG, "max");
   const emailResult = await sendAnnouncementEmail(
     actorId,
     publication.emailRecipients,
@@ -684,7 +687,7 @@ export async function cancelAnnouncementSchedule(id: string, actorId: string) {
 }
 
 export async function archiveAnnouncement(id: string, actorId: string) {
-  return prisma.$transaction(async (transaction) => {
+  const updated = await prisma.$transaction(async (transaction) => {
     const announcement = await transaction.announcement.findUnique({
       where: { id },
     });
@@ -710,6 +713,8 @@ export async function archiveAnnouncement(id: string, actorId: string) {
     });
     return updated;
   });
+  revalidateTag(LANDING_CACHE_TAG, "max");
+  return updated;
 }
 
 export async function markAnnouncementAsRead(

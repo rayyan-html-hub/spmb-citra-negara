@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import {
   announcementInputSchema,
@@ -9,6 +9,7 @@ import {
 } from "@/server/services/announcement-rules";
 import { requireRole } from "@/server/auth/access";
 import { prisma } from "@/server/db";
+import { LANDING_CACHE_TAG } from "@/server/services/landing";
 import {
   archiveAnnouncement,
   cancelAnnouncementSchedule,
@@ -59,6 +60,7 @@ function returnExpectedError(error: unknown): ActionResult {
 }
 
 function revalidateAnnouncementPages() {
+  updateTag(LANDING_CACHE_TAG);
   for (const path of [
     "/admin/pengumuman",
     "/admin/dashboard",

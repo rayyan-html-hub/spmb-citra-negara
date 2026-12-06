@@ -1,10 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireRole } from "@/server/auth/access";
 import { prisma } from "@/server/db";
+import { LANDING_CACHE_TAG } from "@/server/services/landing";
 import {
   PaymentRuleError,
   feeSettingKeys,
@@ -361,6 +362,7 @@ export async function saveFeeSettings(
         },
       });
     });
+    updateTag(LANDING_CACHE_TAG);
     revalidatePaymentViews();
     return {
       success: true,

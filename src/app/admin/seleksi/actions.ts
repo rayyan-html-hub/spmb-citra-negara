@@ -1,10 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import type { Prisma, SelectionStatus } from "@/generated/prisma/client";
 import { requireRole } from "@/server/auth/access";
 import { prisma } from "@/server/db";
+import { LANDING_CACHE_TAG } from "@/server/services/landing";
 import { resolveEligibility } from "@/server/services/eligibility-rules";
 import {
   assertPassesWithinQuota,
@@ -60,6 +61,7 @@ function invalidInput(error: z.ZodError) {
 }
 
 function revalidateSelectionViews() {
+  updateTag(LANDING_CACHE_TAG);
   for (const path of [
     "/admin/seleksi",
     "/admin/dashboard",

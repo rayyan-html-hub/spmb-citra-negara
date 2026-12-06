@@ -42,6 +42,23 @@ const majors = [
       "Software Tester",
       "Database Administrator",
     ],
+    learnings: [
+      "Merancang, membangun, dan menguji aplikasi melalui proyek dari ide hingga produk",
+      "Menyusun algoritma dan menerapkan pemrograman berorientasi objek",
+      "Mengelola basis data dan menghubungkannya dengan aplikasi",
+      "Membangun antarmuka web yang responsif dan mudah digunakan",
+    ],
+    coreSubjects: [
+      "Pemrograman dasar",
+      "Basis data",
+      "Pemrograman web",
+      "Pengujian perangkat lunak",
+    ],
+    skills:
+      "Logika pemrograman, desain antarmuka, kolaborasi Git, dan pemecahan masalah.",
+    facilities:
+      "Lab komputer, lingkungan pemrograman, dan perangkat kolaborasi proyek.",
+    icon: "file-code",
   },
   {
     code: "TKJ",
@@ -55,6 +72,23 @@ const majors = [
       "Teknisi Komputer",
       "Network Support",
     ],
+    learnings: [
+      "Merakit dan merawat komputer serta perangkat jaringan",
+      "Merancang jaringan kabel dan nirkabel sesuai kebutuhan",
+      "Mengonfigurasi server, layanan jaringan, dan keamanan dasar",
+      "Mendiagnosis gangguan konektivitas melalui praktik langsung",
+    ],
+    coreSubjects: [
+      "Teknik komputer",
+      "Jaringan komputer",
+      "Administrasi server",
+      "Keamanan jaringan",
+    ],
+    skills:
+      "Instalasi perangkat, konfigurasi jaringan, administrasi server, dan pemecahan masalah teknis.",
+    facilities:
+      "Lab komputer, perangkat router dan switch, kabel jaringan, dan server praktik.",
+    icon: "globe",
   },
   {
     code: "DKV",
@@ -69,6 +103,23 @@ const majors = [
       "Content Creator",
       "UI Designer",
     ],
+    learnings: [
+      "Mengembangkan gagasan visual untuk menyampaikan pesan",
+      "Menerapkan prinsip komposisi, warna, tipografi, dan ilustrasi",
+      "Membuat karya desain untuk media cetak dan digital",
+      "Menyusun portofolio melalui proses kreatif dan umpan balik",
+    ],
+    coreSubjects: [
+      "Dasar desain grafis",
+      "Tipografi",
+      "Ilustrasi",
+      "Produksi media digital",
+    ],
+    skills:
+      "Komunikasi visual, ilustrasi digital, tata letak, fotografi, dan presentasi karya.",
+    facilities:
+      "Studio desain, komputer grafis, perangkat gambar, dan area presentasi portofolio.",
+    icon: "eye",
   },
   {
     code: "MPLB",
@@ -82,6 +133,23 @@ const majors = [
       "Customer Service",
       "Office Coordinator",
     ],
+    learnings: [
+      "Mengelola dokumen, arsip, dan agenda kerja kantor",
+      "Menyusun surat dan berkomunikasi secara profesional",
+      "Mengoperasikan aplikasi perkantoran untuk kegiatan bisnis",
+      "Memberikan layanan pelanggan dan mendukung operasional",
+    ],
+    coreSubjects: [
+      "Administrasi umum",
+      "Korespondensi bisnis",
+      "Teknologi perkantoran",
+      "Layanan pelanggan",
+    ],
+    skills:
+      "Pengelolaan arsip, komunikasi bisnis, aplikasi perkantoran, dan layanan pelanggan.",
+    facilities:
+      "Laboratorium perkantoran, perangkat komputer, aplikasi administrasi, dan ruang simulasi layanan.",
+    icon: "folder",
   },
   {
     code: "PH",
@@ -95,6 +163,23 @@ const majors = [
       "Staf Reservasi",
       "Event Service Staff",
     ],
+    learnings: [
+      "Menyambut dan melayani tamu sesuai standar perhotelan",
+      "Menata kamar dan menjaga kebersihan area layanan",
+      "Mengelola reservasi serta menyampaikan informasi kepada tamu",
+      "Menerapkan etika, keselamatan, dan kerja sama dalam operasional",
+    ],
+    coreSubjects: [
+      "Layanan kantor depan",
+      "Tata graha",
+      "Operasional hotel",
+      "Komunikasi layanan",
+    ],
+    skills:
+      "Pelayanan tamu, komunikasi, penataan kamar, pengelolaan reservasi, dan kerja tim.",
+    facilities:
+      "Ruang simulasi resepsionis, area praktik tata graha, perlengkapan layanan, dan ruang demonstrasi.",
+    icon: "concierge-bell",
   },
   {
     code: "BDR",
@@ -109,6 +194,23 @@ const majors = [
       "Retail Associate",
       "Wirausahawan",
     ],
+    learnings: [
+      "Menyusun rencana usaha dan memahami perilaku pelanggan",
+      "Membuat konten serta kampanye pemasaran digital",
+      "Mengelola katalog, transaksi, dan layanan toko daring",
+      "Menjalankan praktik penjualan dan operasional ritel",
+    ],
+    coreSubjects: [
+      "Dasar-dasar bisnis",
+      "Pemasaran digital",
+      "Pengelolaan toko ritel",
+      "Layanan pelanggan",
+    ],
+    skills:
+      "Pembuatan konten, pengelolaan toko daring, komunikasi penjualan, dan analisis kebutuhan pelanggan.",
+    facilities:
+      "Perangkat komputer, simulasi toko ritel, perangkat pemasaran digital, dan area praktik penjualan.",
+    icon: "store",
   },
 ] as const;
 
@@ -124,6 +226,7 @@ const settings = [
     "Metode pembayaran aktif",
   ],
   ["school_name", site.name, "STRING", "Nama sekolah"],
+  ["school_accreditation", "A", "STRING", "Akreditasi sekolah"],
   [
     "school_vision",
     "Menjadi sekolah vokasi yang unggul, berkarakter, dan siap berkarya.",
@@ -131,14 +234,55 @@ const settings = [
     "Visi sekolah",
   ],
   [
+    "school_description",
+    "Pendidikan vokasi yang mengembangkan kompetensi, karakter, dan kesiapan berkarya.",
+    "STRING",
+    "Deskripsi sekolah",
+  ],
+  [
     "school_mission",
     "Menyelenggarakan pendidikan vokasi bermutu, membangun karakter, dan mengembangkan kompetensi sesuai kebutuhan dunia kerja.",
     "STRING",
     "Misi sekolah",
   ],
+  [
+    "school_missions",
+    JSON.stringify([
+      "Menyelenggarakan pendidikan vokasi bermutu dan relevan dengan kebutuhan dunia kerja.",
+      "Mengembangkan kompetensi peserta didik melalui pembelajaran dan praktik yang terarah.",
+      "Membentuk pribadi yang berkarakter, disiplin, dan bertanggung jawab.",
+      "Membangun kolaborasi dengan keluarga, masyarakat, dan dunia usaha.",
+    ]),
+    "JSON",
+    "Butir misi sekolah",
+  ],
+  [
+    "school_values",
+    JSON.stringify(["Integritas", "Disiplin", "Kolaborasi", "Kreativitas"]),
+    "JSON",
+    "Nilai-nilai sekolah",
+  ],
+  ["school_founded_year", "", "STRING", "Tahun berdiri sekolah"],
+  ["school_active_students", "", "STRING", "Jumlah siswa aktif"],
+  ["school_teacher_count", "", "STRING", "Jumlah guru"],
+  ["school_alumni_count", "", "STRING", "Jumlah alumni"],
   ["school_address", site.contact.address, "STRING", "Alamat sekolah"],
   ["school_telephone", site.contact.telephone, "STRING", "Telepon sekolah"],
+  ["school_whatsapp", site.contact.whatsapp, "STRING", "WhatsApp sekolah"],
   ["school_email", site.contact.email, "STRING", "Email sekolah"],
+  ["school_service_hours", site.contact.hours, "STRING", "Jam layanan sekolah"],
+  [
+    "schedule_results",
+    `${year}-01-24T10:00:00+07:00`,
+    "STRING",
+    "Jadwal pengumuman hasil seleksi",
+  ],
+  [
+    "schedule_reenrollment",
+    `${year}-01-31T23:59:59+07:00`,
+    "STRING",
+    "Batas waktu daftar ulang",
+  ],
   ["minimum_tka_score", "70", "NUMBER", "Nilai minimal TKA"],
 ] as const;
 
@@ -185,12 +329,16 @@ async function seedBase() {
       where: { code: major.code },
       update: {
         ...major,
+        learnings: [...major.learnings],
+        coreSubjects: [...major.coreSubjects],
         careerProspects: [...major.careerProspects],
         sortOrder: index + 1,
       },
       create: {
         ...major,
         careerProspects: [...major.careerProspects],
+        learnings: [...major.learnings],
+        coreSubjects: [...major.coreSubjects],
         id: `base-major-${major.code.toLowerCase()}`,
         quota: 40,
         isActive: true,

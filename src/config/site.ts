@@ -37,7 +37,7 @@ export const site = {
     hours: "Senin–Jumat · 08.00–15.00",
   },
   quickLinks: [
-    { label: "Alur Pendaftaran", href: "/#alur-pendaftaran" },
+    { label: "Alur Pendaftaran", href: "/#alur" },
     { label: "Jadwal & Biaya", href: "/#jadwal-biaya" },
     { label: "Jurusan", href: "/#jurusan" },
     { label: "FAQ", href: "/#faq" },
