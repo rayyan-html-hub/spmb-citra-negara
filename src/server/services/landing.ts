@@ -29,6 +29,7 @@ const profileSettingKeys = [
   "school_service_hours",
   "schedule_results",
   "schedule_reenrollment",
+  "schedule_tka",
 ] as const;
 
 type Setting = { key: string; value: string };
@@ -170,6 +171,8 @@ export function buildLandingData(source: LandingSource) {
   const hasPlaceholderMetrics = metrics.some(({ value }) =>
     /^\[(Tahun|Jumlah)\]$/.test(value),
   );
+  const tkaDate =
+    parseDate(readSetting(settings, "schedule_tka")) ?? source.tkaDate;
   const resultDate =
     parseDate(readSetting(settings, "schedule_results")) ?? source.resultDate;
 
@@ -192,7 +195,7 @@ export function buildLandingData(source: LandingSource) {
       total: calculateFeeTotal({ registrationFee, testFee, serviceFee }),
     },
     schedule: {
-      tka: formatDate(source.tkaDate),
+      tka: formatDate(tkaDate),
       results: formatDate(resultDate, true),
       reenrollment: formatDate(
         parseDate(readSetting(settings, "schedule_reenrollment")),

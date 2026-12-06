@@ -84,6 +84,18 @@ describe("landing data service", () => {
     });
   });
 
+  it("removes the school-metrics placeholder notice when every metric is configured", () => {
+    const source = fixture();
+    source.settings.push(
+      { key: "school_founded_year", value: "1980" },
+      { key: "school_active_students", value: "1200" },
+      { key: "school_teacher_count", value: "80" },
+      { key: "school_alumni_count", value: "9500" },
+    );
+
+    expect(buildLandingData(source).profile.hasPlaceholderMetrics).toBe(false);
+  });
+
   it("returns only published announcements", () => {
     const data = buildLandingData(fixture());
 

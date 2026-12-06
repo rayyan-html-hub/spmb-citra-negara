@@ -12,7 +12,10 @@ function maskEmail(email: string) {
 }
 
 export default async function AdminOtpPage() {
-  const access = await requireRole("ADMIN", { requireOtp: false });
+  const access = await requireRole("ADMIN", {
+    requireOtp: false,
+    allowPasswordChange: true,
+  });
   const otp = await prisma.otpCode.findFirst({
     where: {
       userId: access.user.id,

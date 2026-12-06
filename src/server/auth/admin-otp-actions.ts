@@ -113,7 +113,10 @@ export async function startAdminOtp(): Promise<OtpResult> {
   let access: Awaited<ReturnType<typeof requireRole>>;
 
   try {
-    access = await requireRole("ADMIN", { requireOtp: false });
+    access = await requireRole("ADMIN", {
+      requireOtp: false,
+      allowPasswordChange: true,
+    });
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return { ok: false, reason: "invalid" };
@@ -145,7 +148,10 @@ export async function resendAdminOtp(): Promise<OtpResult> {
   let access: Awaited<ReturnType<typeof requireRole>>;
 
   try {
-    access = await requireRole("ADMIN", { requireOtp: false });
+    access = await requireRole("ADMIN", {
+      requireOtp: false,
+      allowPasswordChange: true,
+    });
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return { ok: false, reason: "invalid" };
@@ -194,7 +200,10 @@ export async function verifyAdminOtp(code: string): Promise<OtpResult> {
   let access: Awaited<ReturnType<typeof requireRole>>;
 
   try {
-    access = await requireRole("ADMIN", { requireOtp: false });
+    access = await requireRole("ADMIN", {
+      requireOtp: false,
+      allowPasswordChange: true,
+    });
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return { ok: false, reason: "invalid" };

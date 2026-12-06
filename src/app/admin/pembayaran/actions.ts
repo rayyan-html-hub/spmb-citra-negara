@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath, updateTag } from "next/cache";
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireRole } from "@/server/auth/access";
@@ -8,9 +8,8 @@ import { prisma } from "@/server/db";
 import { LANDING_CACHE_TAG } from "@/server/services/landing";
 import {
   PaymentRuleError,
-  feeSettingKeys,
-  feeSettingsSchema,
   formatRupiah,
+  feeSettingsSchema,
   isAwaitingProof,
   markPaymentFailedSchema,
   paymentIdSchema,
@@ -23,10 +22,10 @@ import {
   getReconciliation,
   listTransactions,
 } from "@/server/services/payments";
+import { saveFeeSettings as saveFeeSettingsService } from "@/server/services/settings";
 
 export type PaymentActionResult =
-  | { success: true; message: string }
-  | { success: false; message: string };
+  { success: true; message: string } | { success: false; message: string };
 
 class PaymentActionError extends Error {}
 
@@ -47,7 +46,10 @@ function revalidatePaymentViews() {
 }
 
 function failure(error: unknown): PaymentActionResult {
-  if (error instanceof PaymentActionError || error instanceof PaymentRuleError) {
+  if (
+    error instanceof PaymentActionError ||
+    error instanceof PaymentRuleError
+  ) {
     return { success: false, message: error.message };
   }
   throw error;
@@ -122,7 +124,8 @@ export async function validatePaymentProof(
           where: { id: parsed.data.paymentId },
           ...paymentForReview,
         });
-        if (!payment) throw new PaymentActionError("Pembayaran tidak ditemukan.");
+        if (!payment)
+          throw new PaymentActionError("Pembayaran tidak ditemukan.");
         if (!isAwaitingProof(payment)) {
           throw new PaymentActionError(
             "Pembayaran ini tidak lagi menunggu verifikasi bukti.",
@@ -170,7 +173,8 @@ export async function validatePaymentProof(
             changes: {
               decision: "VALIDATED",
               invoiceNumber: payment.invoice.invoiceNumber,
-              registrationNumber: payment.invoice.registration.registrationNumber,
+              registrationNumber:
+                payment.invoice.registration.registrationNumber,
               amount: payment.amount,
               reference: payment.providerReference,
               receiptNumber: receipt?.receiptNumber ?? null,
@@ -236,7 +240,9 @@ export async function rejectPaymentProof(
   }
 }
 
-export async function issueReceipt(input: unknown): Promise<PaymentActionResult> {
+export async function issueReceipt(
+  input: unknown,
+): Promise<PaymentActionResult> {
   const access = await requireRole("ADMIN");
   const parsed = proofTargetSchema.safeParse(input);
   if (!parsed.success) {
@@ -250,7 +256,8 @@ export async function issueReceipt(input: unknown): Promise<PaymentActionResult>
           where: { id: parsed.data.paymentId },
           ...paymentForReview,
         });
-        if (!payment) throw new PaymentActionError("Pembayaran tidak ditemukan.");
+        if (!payment)
+          throw new PaymentActionError("Pembayaran tidak ditemukan.");
         if (payment.status !== "PAID") {
           throw new PaymentActionError(
             "Kuitansi hanya dapat diterbitkan untuk pembayaran lunas.",
@@ -301,67 +308,9 @@ export async function saveFeeSettings(
     };
   }
 
-  const entries: {
-    key: string;
-    value: string;
-    type: "NUMBER" | "JSON";
-    description: string;
-  }[] = [
-    {
-      key: feeSettingKeys.registrationFee,
-      value: String(parsed.data.registrationFee),
-      type: "NUMBER",
-      description: "Biaya pendaftaran (Rp)",
-    },
-    {
-      key: feeSettingKeys.testFee,
-      value: String(parsed.data.testFee),
-      type: "NUMBER",
-      description: "Biaya tes TKA (Rp)",
-    },
-    {
-      key: feeSettingKeys.serviceFee,
-      value: String(parsed.data.serviceFee),
-      type: "NUMBER",
-      description: "Biaya layanan (Rp)",
-    },
-    {
-      key: feeSettingKeys.methods,
-      value: JSON.stringify(parsed.data.methods),
-      type: "JSON",
-      description: "Metode pembayaran aktif",
-    },
-  ];
-
   try {
-    await prisma.$transaction(async (transaction) => {
-      for (const entry of entries) {
-        await transaction.siteSetting.upsert({
-          where: { key: entry.key },
-          update: {
-            value: entry.value,
-            type: entry.type,
-            updatedById: access.user.id,
-          },
-          create: { ...entry, updatedById: access.user.id },
-        });
-      }
-      await transaction.auditLog.create({
-        data: {
-          actorId: access.user.id,
-          action: "UPDATE",
-          entity: "SiteSetting",
-          entityId: "payment-fees",
-          changes: {
-            registrationFee: parsed.data.registrationFee,
-            testFee: parsed.data.testFee,
-            serviceFee: parsed.data.serviceFee,
-            methods: parsed.data.methods,
-            appliesTo: "tagihan baru",
-          },
-        },
-      });
-    });
+    await saveFeeSettingsService(access.user.id, parsed.data);
+    revalidateTag(LANDING_CACHE_TAG, "max");
     updateTag(LANDING_CACHE_TAG);
     revalidatePaymentViews();
     return {
@@ -393,7 +342,10 @@ export async function markPaymentFailed(
       note: parsed.data.note,
     });
     revalidatePaymentViews();
-    return { success: true, message: "Pembayaran ditandai gagal dan siswa diberi notifikasi." };
+    return {
+      success: true,
+      message: "Pembayaran ditandai gagal dan siswa diberi notifikasi.",
+    };
   } catch (error) {
     return failure(error);
   }
@@ -442,7 +394,10 @@ export async function loadTransactionsAction(input: unknown) {
   await requireRole("ADMIN");
   const parsed = transactionFilterSchema.safeParse(input);
   if (!parsed.success) {
-    return { success: false as const, message: "Filter transaksi tidak valid." };
+    return {
+      success: false as const,
+      message: "Filter transaksi tidak valid.",
+    };
   }
   return {
     success: true as const,

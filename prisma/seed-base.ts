@@ -272,6 +272,12 @@ const settings = [
   ["school_email", site.contact.email, "STRING", "Email sekolah"],
   ["school_service_hours", site.contact.hours, "STRING", "Jam layanan sekolah"],
   [
+    "schedule_tka",
+    `${year}-01-18T00:00:00+07:00`,
+    "STRING",
+    "Jadwal tes TKA",
+  ],
+  [
     "schedule_results",
     `${year}-01-24T10:00:00+07:00`,
     "STRING",
@@ -327,13 +333,7 @@ async function seedBase() {
   for (const [index, major] of majors.entries()) {
     await prisma.major.upsert({
       where: { code: major.code },
-      update: {
-        ...major,
-        learnings: [...major.learnings],
-        coreSubjects: [...major.coreSubjects],
-        careerProspects: [...major.careerProspects],
-        sortOrder: index + 1,
-      },
+      update: {},
       create: {
         ...major,
         careerProspects: [...major.careerProspects],
@@ -351,11 +351,7 @@ async function seedBase() {
 
   await prisma.wave.upsert({
     where: { sequence: 1 },
-    update: {
-      name: "Gelombang 1",
-      startsAt: asWibDate(1, 6, "00:00:00"),
-      endsAt: asWibDate(4, 30, "23:59:59"),
-    },
+    update: {},
     create: {
       id: `base-wave-${year}-1`,
       name: "Gelombang 1",

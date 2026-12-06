@@ -19,11 +19,16 @@ export async function proxy(request: NextRequest) {
     try {
       const access = await getRoleSession(request.headers, "ADMIN", {
         requireOtp: false,
+        allowPasswordChange: true,
       });
 
       return redirectTo(
         request,
-        access.otpVerified ? "/admin/dashboard" : "/admin/verifikasi-otp",
+        access.otpVerified
+          ? access.user.forcePasswordChange
+            ? "/admin/ganti-sandi"
+            : "/admin/dashboard"
+          : "/admin/verifikasi-otp",
       );
     } catch (error) {
       if (error instanceof AuthorizationError) {
@@ -34,14 +39,42 @@ export async function proxy(request: NextRequest) {
     }
   }
 
+  if (pathname === "/admin/ganti-sandi") {
+    try {
+      const access = await getRoleSession(request.headers, "ADMIN", {
+        allowPasswordChange: true,
+      });
+      if (!access.user.forcePasswordChange) {
+        return redirectTo(request, "/admin/dashboard");
+      }
+      return NextResponse.next();
+    } catch (error) {
+      if (error instanceof AuthorizationError) {
+        return redirectTo(
+          request,
+          error.reason === "OTP_REQUIRED"
+            ? "/admin/verifikasi-otp"
+            : "/admin/login",
+        );
+      }
+      throw error;
+    }
+  }
+
   if (pathname === "/admin/verifikasi-otp") {
     try {
       const access = await getRoleSession(request.headers, "ADMIN", {
         requireOtp: false,
+        allowPasswordChange: true,
       });
 
       return access.otpVerified
-        ? redirectTo(request, "/admin/dashboard")
+        ? redirectTo(
+            request,
+            access.user.forcePasswordChange
+              ? "/admin/ganti-sandi"
+              : "/admin/dashboard",
+          )
         : NextResponse.next();
     } catch (error) {
       if (error instanceof AuthorizationError) {
@@ -61,7 +94,9 @@ export async function proxy(request: NextRequest) {
         request,
         error.reason === "OTP_REQUIRED"
           ? "/admin/verifikasi-otp"
-          : "/admin/login",
+          : error.reason === "PASSWORD_CHANGE_REQUIRED"
+            ? "/admin/ganti-sandi"
+            : "/admin/login",
       );
     }
 

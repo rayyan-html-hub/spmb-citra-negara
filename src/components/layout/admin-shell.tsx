@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Megaphone,
+  Settings,
   UsersRound,
   X,
 } from "lucide-react";
@@ -44,6 +45,7 @@ const adminNavigation = [
   { label: "Pengumuman", href: "/admin/pengumuman", icon: Megaphone },
   { label: "Laporan & Analitik", href: "/admin/laporan", icon: FileBarChart },
   { label: "Pembayaran", href: "/admin/pembayaran", icon: CreditCard },
+  { label: "Pengaturan SPMB", href: "/admin/pengaturan", icon: Settings },
 ];
 
 function getCurrentPage(pathname: string) {
@@ -161,7 +163,11 @@ function AdminShellContent({ children }: { children: ReactNode }) {
   const currentPage = getCurrentPage(pathname);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  if (pathname === "/admin/login" || pathname === "/admin/verifikasi-otp") {
+  if (
+    pathname === "/admin/login" ||
+    pathname === "/admin/verifikasi-otp" ||
+    pathname === "/admin/ganti-sandi"
+  ) {
     return <>{children}</>;
   }
 

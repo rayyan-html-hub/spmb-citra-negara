@@ -25,7 +25,7 @@ describe("test management rules", () => {
     };
     expect(sessionInputSchema.safeParse(data).success).toBe(true);
     expect(
-      sessionInputSchema.safeParse({ ...data, date: "2026-01-18" }).success,
+      sessionInputSchema.safeParse({ ...data, date: "2028-01-18" }).success,
     ).toBe(false);
   });
 

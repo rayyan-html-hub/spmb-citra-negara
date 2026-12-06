@@ -1,0 +1,4 @@
+ALTER TABLE "User"
+ADD COLUMN "isActive" BOOLEAN NOT NULL DEFAULT true,
+ADD COLUMN "forcePasswordChange" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "adminTitle" TEXT;

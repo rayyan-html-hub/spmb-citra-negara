@@ -6,21 +6,21 @@ import {
   getUniqueRecipientIds,
 } from "./announcement-rules";
 
-const fixedNow = new Date("2026-11-20T16:17:00.000Z");
+const fixedNow = new Date("2027-01-16T16:17:00.000Z");
 
 describe("announcement rules", () => {
   it("rejects a scheduled publication at or before now", () => {
     expect(() =>
-      assertFuturePublishTime(new Date("2026-11-20T16:16:59.999Z"), fixedNow),
+      assertFuturePublishTime(new Date("2027-01-16T16:16:59.999Z"), fixedNow),
     ).toThrow("Waktu tayang harus berada di masa depan.");
-    expect(() =>
-      assertFuturePublishTime(fixedNow, fixedNow),
-    ).toThrow("Waktu tayang harus berada di masa depan.");
+    expect(() => assertFuturePublishTime(fixedNow, fixedNow)).toThrow(
+      "Waktu tayang harus berada di masa depan.",
+    );
   });
 
   it("accepts a future publication time", () => {
     expect(() =>
-      assertFuturePublishTime(new Date("2027-01-15T03:00:00.000Z"), fixedNow),
+      assertFuturePublishTime(new Date("2027-01-17T03:00:00.000Z"), fixedNow),
     ).not.toThrow();
   });
 
@@ -36,7 +36,10 @@ describe("announcement rules", () => {
 
   it("builds recipient filters for each supported target", () => {
     expect(
-      buildAnnouncementRegistrationFilter({ type: "ALL", value: null }, "wave-1"),
+      buildAnnouncementRegistrationFilter(
+        { type: "ALL", value: null },
+        "wave-1",
+      ),
     ).toEqual({ waveId: "wave-1" });
     expect(
       buildAnnouncementRegistrationFilter({ type: "WAVE", value: "wave-1" }),
@@ -51,7 +54,10 @@ describe("announcement rules", () => {
       ),
     ).toEqual({ waveId: "wave-1", primaryMajor: { code: "RPL" } });
     expect(
-      buildAnnouncementRegistrationFilter({ type: "STATUS", value: "APPROVED" }),
+      buildAnnouncementRegistrationFilter({
+        type: "STATUS",
+        value: "APPROVED",
+      }),
     ).toEqual({ status: "APPROVED" });
     expect(
       buildAnnouncementRegistrationFilter(

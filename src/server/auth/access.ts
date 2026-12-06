@@ -6,7 +6,7 @@ export { AuthorizationError } from "@/server/auth/authorization";
 
 export async function requireRole(
   role: UserRole,
-  options: { requireOtp?: boolean } = {},
+  options: { requireOtp?: boolean; allowPasswordChange?: boolean } = {},
 ) {
   return getRoleSession(await headers(), role, options);
 }

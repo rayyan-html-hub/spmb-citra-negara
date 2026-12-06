@@ -37,6 +37,8 @@ describe("requireRole", () => {
       email: "admin@sekolah.sch.id",
       name: "Administrator",
       role: "ADMIN",
+      isActive: true,
+      forcePasswordChange: false,
     });
     mocks.findSession.mockResolvedValue({ otpVerifiedAt: new Date() });
   });
@@ -62,6 +64,8 @@ describe("requireRole", () => {
       email: "student@sekolah.sch.id",
       name: "Siswa",
       role: "SISWA",
+      isActive: true,
+      forcePasswordChange: false,
     });
 
     await expect(requireRole("ADMIN")).rejects.toMatchObject({
@@ -75,5 +79,38 @@ describe("requireRole", () => {
     await expect(requireRole("ADMIN")).rejects.toMatchObject({
       reason: "OTP_REQUIRED",
     } satisfies Partial<AuthorizationError>);
+  });
+
+  it("rejects a disabled admin account", async () => {
+    mocks.findUser.mockResolvedValue({
+      id: "user-1",
+      email: "admin@sekolah.sch.id",
+      name: "Administrator",
+      role: "ADMIN",
+      isActive: false,
+      forcePasswordChange: false,
+    });
+
+    await expect(requireRole("ADMIN")).rejects.toMatchObject({
+      reason: "FORBIDDEN",
+    } satisfies Partial<AuthorizationError>);
+  });
+
+  it("requires a temporary password to be changed before normal access", async () => {
+    mocks.findUser.mockResolvedValue({
+      id: "user-1",
+      email: "admin@sekolah.sch.id",
+      name: "Administrator",
+      role: "ADMIN",
+      isActive: true,
+      forcePasswordChange: true,
+    });
+
+    await expect(requireRole("ADMIN")).rejects.toMatchObject({
+      reason: "PASSWORD_CHANGE_REQUIRED",
+    } satisfies Partial<AuthorizationError>);
+    await expect(
+      requireRole("ADMIN", { allowPasswordChange: true }),
+    ).resolves.toMatchObject({ user: { forcePasswordChange: true } });
   });
 });

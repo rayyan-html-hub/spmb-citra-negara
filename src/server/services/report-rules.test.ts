@@ -26,16 +26,11 @@ describe("report calculations", () => {
     expect(report.passPercent).toBe(80);
     expect(report.quotaPercent).toBe(100);
     expect(report.majorCounts.map(({ percentage }) => percentage)).toEqual([
-      54.2,
-      45.8,
+      54.2, 45.8,
     ]);
     expect(report.unpaidTestCount).toBe(20);
     expect(report.funnel.map(({ value }) => value)).toEqual([
-      480,
-      360,
-      320,
-      300,
-      240,
+      480, 360, 320, 300, 240,
     ]);
   });
 
@@ -71,10 +66,12 @@ describe("report calculations", () => {
   });
 
   it("validates date ranges and rejects impossible dates", () => {
-    expect(parseReportPeriod({ from: "2027-01-01", to: "2027-01-24" })).toEqual({
-      gte: new Date("2026-12-31T17:00:00.000Z"),
-      lt: new Date("2027-01-24T17:00:00.000Z"),
-    });
+    expect(parseReportPeriod({ from: "2027-01-01", to: "2027-01-24" })).toEqual(
+      {
+        gte: new Date(Date.UTC(2027, 0, 1) - 7 * 60 * 60 * 1000),
+        lt: new Date("2027-01-24T17:00:00.000Z"),
+      },
+    );
     expect(() =>
       parseReportPeriod({ from: "2027-02-30", to: "2027-03-01" }),
     ).toThrow("Periode laporan tidak valid.");
@@ -84,15 +81,11 @@ describe("report calculations", () => {
   });
 
   it("escapes formula prefixes in strings without altering ordinary text", () => {
-    expect(escapeSpreadsheetFormula("=HYPERLINK(\"x\")")).toBe(
-      "'=HYPERLINK(\"x\")",
+    expect(escapeSpreadsheetFormula('=HYPERLINK("x")')).toBe(
+      '\'=HYPERLINK("x")',
     );
-    expect(escapeSpreadsheetFormula(" +SUM(A1:A2)")).toBe(
-      "' +SUM(A1:A2)",
-    );
-    expect(escapeSpreadsheetFormula("-1+1")).toBe(
-      "'-1+1",
-    );
+    expect(escapeSpreadsheetFormula(" +SUM(A1:A2)")).toBe("' +SUM(A1:A2)");
+    expect(escapeSpreadsheetFormula("-1+1")).toBe("'-1+1");
     expect(escapeSpreadsheetFormula("Data pendaftaran")).toBe(
       "Data pendaftaran",
     );
